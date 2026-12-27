@@ -73,6 +73,9 @@ pub fn load_at_start(paths: &AppPaths) -> (UiSettings, Vec<Recipe>, Option<Strin
             document.ui.output_name_pattern.clear();
         }
         for_portable_folders(paths, &mut document.ui, crate::portable_copy::resolved_path);
+        if crate::studio_build() {
+            apply_studio_defaults(paths, &mut document.ui);
+        }
         return (document.ui, document.recipes, faces_notice);
     }
 
@@ -105,7 +108,35 @@ pub fn load_at_start(paths: &AppPaths) -> (UiSettings, Vec<Recipe>, Option<Strin
             }
         }
     }
+    if crate::studio_build() {
+        apply_studio_defaults(paths, &mut settings);
+    }
     (settings, Vec::new(), None)
+}
+
+/// Studio keeps its own processing directory and publishes only by copying on Save.
+/// Missing field in a migrated profile must not reuse an old automatic output folder.
+pub(crate) fn apply_studio_defaults(paths: &AppPaths, settings: &mut UiSettings) {
+    settings.output_directory = paths.default_output.to_string_lossy().into_owned();
+    settings.output_location = Some(crate::types::OutputLocation::Folder);
+    settings.open_output_on_finish = false;
+    if settings
+        .studio_save_directory
+        .as_deref()
+        .is_none_or(|path| path.trim().is_empty())
+    {
+        settings.studio_save_directory = directories::BaseDirs::new().map(|base| {
+            base.home_dir()
+                .join("Downloads")
+                .join("LocalSR Studio")
+                .to_string_lossy()
+                .into_owned()
+        });
+    }
+    if settings.video_container == "sequence" {
+        settings.video_container = "mp4".into();
+        settings.video_codec = "auto".into();
+    }
 }
 
 /// AV1 was the default before "auto" picked the fastest encoder (the Mac's
@@ -857,6 +888,9 @@ pub(crate) fn validate_user_folders_against_engine(
             engine_roots,
         )?;
     }
+    if let Some(directory) = settings.studio_save_directory.as_deref() {
+        reject_engine_folder(Path::new(directory), "output folder", engine_roots)?;
+    }
     if !settings.model_directory.trim().is_empty() {
         reject_engine_folder(
             Path::new(&settings.model_directory),
@@ -911,6 +945,9 @@ fn for_portable_folders(
         &mut settings.output_directory,
         &mut settings.model_directory,
     ] {
+        *folder = convert(copy, folder);
+    }
+    if let Some(folder) = &mut settings.studio_save_directory {
         *folder = convert(copy, folder);
     }
 }

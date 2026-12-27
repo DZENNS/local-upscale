@@ -291,8 +291,17 @@ impl AppState {
             eprintln!("LocalSR could not clean unreferenced preview files: {error}");
         }
         crate::checkpoint_approvals::prepare_at_start(&paths, &settings.trusted_checkpoint_sha256);
-        let output_overlaps_managed_models = !settings.output_directory.trim().is_empty()
-            && Path::new(&settings.output_directory).starts_with(&paths.model_root);
+        let output_overlaps_managed_models = [
+            settings.output_directory.as_str(),
+            settings
+                .studio_save_directory
+                .as_deref()
+                .unwrap_or_default(),
+        ]
+        .into_iter()
+        .any(|directory| {
+            !directory.trim().is_empty() && Path::new(directory).starts_with(&paths.model_root)
+        });
         if !output_overlaps_managed_models {
             crate::catalog::sweep_stale_partials_in_managed_root(
                 &paths.model_root,

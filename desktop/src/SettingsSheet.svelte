@@ -133,6 +133,7 @@
     if (saved === false && flipped && flipped.checked === args[1])
       flipped.checked = !flipped.checked;
   }
+  export let chooseStudioSaveFolder: () => Promise<void> = async () => undefined;
   export let chooseModelFolder: () => Promise<void> = async () => undefined;
   export let resetModelFolder: () => Promise<void> = async () => undefined;
   export let clearCache: () => Promise<void> = async () => undefined;
@@ -703,26 +704,28 @@
           />
         </div>
 
-        <div class="setting-row">
-          <div class="setting-copy">
-            <label class="setting-label" for="settings-open-output-finish">
-              {$t('settings.general.openOutputOnFinish.label', { fileManager })}
-            </label>
-            <p class="setting-desc" id="settings-open-output-finish-desc">
-              {$t('settings.general.openOutputOnFinish.desc')}
-            </p>
+        {#if typeof settings.studio_save_directory !== 'string'}
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label class="setting-label" for="settings-open-output-finish">
+                {$t('settings.general.openOutputOnFinish.label', { fileManager })}
+              </label>
+              <p class="setting-desc" id="settings-open-output-finish-desc">
+                {$t('settings.general.openOutputOnFinish.desc')}
+              </p>
+            </div>
+            <input
+              id="settings-open-output-finish"
+              class="switch"
+              type="checkbox"
+              role="switch"
+              aria-describedby="settings-open-output-finish-desc"
+              checked={settings.open_output_on_finish ?? false}
+              on:change={(event) =>
+                savePreference('open_output_on_finish', event.currentTarget.checked)}
+            />
           </div>
-          <input
-            id="settings-open-output-finish"
-            class="switch"
-            type="checkbox"
-            role="switch"
-            aria-describedby="settings-open-output-finish-desc"
-            checked={settings.open_output_on_finish ?? false}
-            on:change={(event) =>
-              savePreference('open_output_on_finish', event.currentTarget.checked)}
-          />
-        </div>
+        {/if}
 
         <div class="setting-row">
           <div class="setting-copy">
@@ -1500,6 +1503,32 @@
         {/if}
       {:else if section === 'storage'}
         <h3 class="settings-section-heading">{$t('settings.section.storage')}</h3>
+        {#if typeof settings.studio_save_directory === 'string'}
+          <div class="setting-block settings-block">
+            <span class="setting-label">{$t('studio.export.folderLabel')}</span>
+            <p class="setting-desc" id="settings-studio-save-folder-desc">
+              {$t('studio.export.folderDesc')}
+            </p>
+            <div class="directory-field">
+              <button
+                type="button"
+                class="directory-hit"
+                disabled={settingsLocked}
+                aria-label={$t('studio.export.folderAria', {
+                  path: settings.studio_save_directory,
+                })}
+                aria-describedby="settings-studio-save-folder-desc"
+                on:click={() => void chooseStudioSaveFolder()}
+              ></button>
+              <div class="directory-text">
+                <span class="directory-path" title={settings.studio_save_directory}>
+                  <FileName name={settings.studio_save_directory} />
+                </span>
+              </div>
+              <b>{$t('common.chooseEllipsis')}</b>
+            </div>
+          </div>
+        {/if}
         {#if portable}
           <!-- Showing the folder changes nothing, so it is not locked while a job runs. -->
           <div class="setting-block settings-block">

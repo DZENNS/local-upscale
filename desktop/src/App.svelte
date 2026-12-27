@@ -1746,6 +1746,7 @@
     snapshot.capabilities,
   );
   $: settings = effectiveSettings(sharedSettings, selectedMedia);
+  $: studioManualSave = typeof settings.studio_save_directory === 'string';
   // The worker owns live edit admission. Keep a blocked preference available for review.
   let editPreviews: EditMemoryPreview[] = [];
   let editCheckState: 'checking' | 'ready' | 'unknown' = 'checking';
@@ -3434,7 +3435,7 @@
     mediaMatchesTask,
   ];
   $: askAddNote =
-    settings.output_location === 'ask'
+    !studioManualSave && settings.output_location === 'ask'
       ? ` ${$t('app.queue.addSavesTo', { folder: snapshot.runtime.active_ask_output_directory || settings.output_directory })}`
       : '';
   $: addSingleTitle =
@@ -4210,7 +4211,15 @@
       !pairChoices[selectedMedia.id]?.pinned
     ),
   );
-  $: canSaveResultAs = Boolean(resultActionsVisible && !isSequenceName(selectedOutputPath));
+  $: canSaveResultAs = Boolean(
+    resultActionsVisible &&
+    !isSequenceName(selectedOutputPath) &&
+    (!studioManualSave ||
+      (selectedOutput &&
+        (!('status' in selectedOutput) || selectedOutput.status === 'completed') &&
+        (!('partial' in selectedOutput) || !selectedOutput.partial) &&
+        (!('section' in selectedOutput) || !selectedOutput.section))),
+  );
   $: selectedOutput = (() => {
     if (selectedMedia?.kind === 'video') {
       return selectedMedia.id === activeJobMediaId && !videoChoice.pinned
@@ -6516,7 +6525,7 @@
       for (const job of completed) {
         if (!knownCompletedJobIds.has(job.id)) {
           knownCompletedJobIds.add(job.id);
-          if (settings.open_output_on_finish && api.isTauri()) {
+          if (!studioManualSave && settings.open_output_on_finish && api.isTauri()) {
             void api
               .revealResult(job.output_path)
               .catch((error) => console.debug('Could not reveal finished output', error));
@@ -6530,7 +6539,7 @@
    * holds the newest result, or say there is none yet. Folder mode opens the fixed folder. */
   async function openOutputFolder(): Promise<void> {
     const location = settings.output_location ?? 'folder';
-    if (location === 'folder') {
+    if (studioManualSave || location === 'folder') {
       await api.openOutputDirectory();
       return;
     }
@@ -7009,7 +7018,7 @@
       }
       const immediateSwap =
         !(batch ? canPrepareAll : canPrepareOne) &&
-        settings.output_location !== 'ask' &&
+        (studioManualSave || settings.output_location !== 'ask') &&
         (batch ? canStartAll : canStartOne);
       attempt =
         attempt ??
@@ -8032,7 +8041,9 @@
           {
             ...snapshot.settings,
             batch_mode: true,
-            ...((settings.output_location ?? 'folder') === 'folder' && added.output_directory
+            ...(!studioManualSave &&
+            (settings.output_location ?? 'folder') === 'folder' &&
+            added.output_directory
               ? { output_directory: added.output_directory }
               : {}),
           },
@@ -8073,7 +8084,9 @@
             {
               ...snapshot.settings,
               batch_mode: true,
-              ...((settings.output_location ?? 'folder') === 'folder' && folder.outputDirectory
+              ...(!studioManualSave &&
+              (settings.output_location ?? 'folder') === 'folder' &&
+              folder.outputDirectory
                 ? { output_directory: folder.outputDirectory }
                 : {}),
             },
@@ -8090,7 +8103,9 @@
             {
               ...snapshot.settings,
               batch_mode: true,
-              ...((settings.output_location ?? 'folder') === 'folder' && folder.outputDirectory
+              ...(!studioManualSave &&
+              (settings.output_location ?? 'folder') === 'folder' &&
+              folder.outputDirectory
                 ? { output_directory: folder.outputDirectory }
                 : {}),
             },
@@ -8146,8 +8161,15 @@
   async function chooseOutput(): Promise<void> {
     clearActionError();
     try {
-      const path = await api.chooseOutputDirectory(settings.output_directory);
-      if (path) updateSettings({ output_directory: path });
+      const path = await api.chooseOutputDirectory(
+        studioManualSave ? (settings.studio_save_directory ?? '') : settings.output_directory,
+      );
+      if (path) {
+        updateSettings(
+          studioManualSave ? { studio_save_directory: path } : { output_directory: path },
+        );
+        if (studioManualSave) await settleSettingsForDestination();
+      }
       // A small or nearly full drive is named at the pick, not first at the start (A2-12).
       const room = path ? await api.outputFolderRoom(path) : null;
       if (room !== null)
@@ -9927,7 +9949,7 @@
   async function pickStartFolder(
     forBatch = scopeChoice && settings.batch_mode,
   ): Promise<string | undefined | null> {
-    if (settings.output_location !== 'ask' || runBusy) return undefined;
+    if (studioManualSave || settings.output_location !== 'ask' || runBusy) return undefined;
     if (pickingStartFolder) return null;
     pickingStartFolder = true;
     try {
@@ -10036,7 +10058,7 @@
         !adding &&
         !mediaIds &&
         chosenFolder === undefined &&
-        settings.output_location !== 'ask' &&
+        (studioManualSave || settings.output_location !== 'ask') &&
         !movingModels &&
         canQueue &&
         Boolean(selectedMedia) &&
@@ -11438,6 +11460,7 @@
     const context = `${selectedMedia?.id ?? ''}|${path}`;
     savingResultCopy = true;
     try {
+      if (studioManualSave) await settleSettingsForDestination();
       const saved = await api.saveResultAs(path);
       if (saved && `${selectedMedia?.id ?? ''}|${selectedOutputPath}` === context) {
         clearSavedCopyNote();
@@ -12086,13 +12109,17 @@
     openDownloadPage: () => attempt($t('app.error.openDownloadPage'), () => api.openDownloadPage()),
     retryEngine,
     revealResult: () =>
-      !resultActionsVisible || !selectedOutputPath
-        ? Promise.resolve()
-        : runResultOpener($t('app.error.showResult'), selectedOutputPath, () =>
-            api.revealResult(selectedOutputPath),
-          ),
+      studioManualSave
+        ? attempt($t('app.error.showSavedCopy'), () =>
+            savedCopyNote ? api.revealSavedCopy() : api.openOutputDirectory(),
+          )
+        : !resultActionsVisible || !selectedOutputPath
+          ? Promise.resolve()
+          : runResultOpener($t('app.error.showResult'), selectedOutputPath, () =>
+              api.revealResult(selectedOutputPath),
+            ),
     openResult: () =>
-      !resultActionsVisible || !selectedOutputPath
+      studioManualSave || !resultActionsVisible || !selectedOutputPath
         ? Promise.resolve()
         : runResultOpener($t('app.error.openResult'), selectedOutputPath, () =>
             api.openResult(selectedOutputPath),
@@ -12672,7 +12699,7 @@
       trashBlockReason={trashBlockReasonFor}
       {trashError}
       onShowTrashDetails={showTrashDetailsModal}
-      revealOutput={(path) => api.revealResult(path)}
+      revealOutput={studioManualSave ? undefined : (path) => api.revealResult(path)}
       {trashingAllOutputs}
       {trashingJobIds}
       shown={shownPick}
@@ -13167,6 +13194,7 @@
     portable={snapshot.portable ?? null}
     setPreference={(name, value) => setPreference(name, value)}
     updateSettings={updateDefaults}
+    chooseStudioSaveFolder={chooseOutput}
     {chooseModelFolder}
     {resetModelFolder}
     clearCache={askClearCache}

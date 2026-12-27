@@ -883,6 +883,8 @@ export interface UiSettings {
   /** A photo's output size instead of the factor `output_scale` (which stays for when it is cleared). */
   target_size?: TargetSizeSetting | null;
   output_directory: string;
+  /** Studio-only public export folder; processing results live in private working storage. */
+  studio_save_directory?: string;
   /** The stored folder stays available in every mode. Missing means Folder. */
   output_location?: OutputLocation;
   output_format: 'png' | 'jpg' | 'tif' | 'webp' | 'heic' | 'dng' | 'fits';

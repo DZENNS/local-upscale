@@ -2338,7 +2338,10 @@ pub(crate) fn recover_update_settings_checked(state: &AppState) -> AppResult<()>
                 .is_some_and(|engine| engine.features.iter().any(|f| f == "automatic_device"));
             worker::resolve_automatic_hardware(&mut settings, &capabilities, supported, false);
         }
-        state.grants.reconcile_outputs(&settings.output_directory);
+        state.grants.reconcile_outputs(
+            &settings.output_directory,
+            settings.studio_save_directory.as_deref(),
+        );
         state.grants.reconcile_models(
             &settings.custom_model_path,
             &settings.custom_models,

@@ -826,6 +826,10 @@ pub struct UiSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_size: Option<crate::target_size::TargetSizeSetting>,
     pub output_directory: String,
+    /// Studio publishes results only on an explicit Save. This is the chosen copy folder,
+    /// not the private processing directory. Absent in the original app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_save_directory: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_location: Option<OutputLocation>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1320,6 +1324,7 @@ impl Default for UiSettings {
             output_scale: steps.param_default_u32("upscale", "output_scale"),
             target_size: None,
             output_directory: String::new(),
+            studio_save_directory: None,
             output_location: None,
             output_name_pattern: String::new(),
             output_format: "png".into(),

@@ -515,6 +515,56 @@ impl VerifiedDirHandle {
         }
     }
 
+    /// Publish an already-open regular temporary file inside this pinned directory.
+    /// Unlike `rename_child_file`, it refuses every occupied destination, including links.
+    pub(crate) fn rename_child_file_no_replace(
+        &self,
+        from: &str,
+        file: &File,
+        to: &str,
+    ) -> io::Result<()> {
+        check_single_component(from)?;
+        check_single_component(to)?;
+        self.verify_child_regular_file(from, file_identity_of_file(file)?)?;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            use std::{ffi::CString, os::fd::AsRawFd};
+            let from = CString::new(from).expect("validated child name");
+            let to = CString::new(to).expect("validated child name");
+            let fd = self.dir_fd.as_raw_fd();
+            #[cfg(target_os = "macos")]
+            let rc = unsafe {
+                libc::renameatx_np(fd, from.as_ptr(), fd, to.as_ptr(), libc::RENAME_EXCL)
+            } as libc::c_long;
+            #[cfg(target_os = "linux")]
+            let rc = unsafe {
+                libc::syscall(
+                    libc::SYS_renameat2,
+                    fd,
+                    from.as_ptr(),
+                    fd,
+                    to.as_ptr(),
+                    libc::RENAME_NOREPLACE as libc::c_uint,
+                )
+            };
+            if rc != 0 {
+                return Err(Error::last_os_error());
+            }
+            Ok(())
+        }
+        #[cfg(windows)]
+        {
+            win::rename_open_file(&self.dir_handle, file, to)
+        }
+        #[cfg(all(not(any(target_os = "macos", target_os = "linux")), not(windows)))]
+        {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "atomic publication is unavailable",
+            ))
+        }
+    }
+
     /// Verify that direct child `name` inside `self` is STILL a plain single-link regular file
     /// with identity `expected_id`, without following symlinks or reparse points.
     pub fn verify_child_regular_file(

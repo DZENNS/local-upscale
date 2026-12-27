@@ -21000,3 +21000,253 @@ fn video_comparison_target_resolves_folder_and_first_frame_image_sequences_with_
         assert_eq!(target.sequence_fps, Some(24.0));
     }
 }
+
+#[test]
+fn studio_manual_save_lazily_copies_photo_and_video_and_never_replaces() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let state = AppState::from_paths(AppPaths::under(&root.join("app"))).unwrap();
+    let output = root.join("Downloads/LocalSR Studio");
+    state.grants.grant_output_folder(&output);
+    lock(&state.settings).unwrap().studio_save_directory = Some(output.to_string_lossy().into());
+    let private = prepare_studio_job_directory(&state).unwrap();
+    let photo = private.join("photo.png");
+    let video = private.join("video.mp4");
+    image::RgbImage::from_pixel(3, 2, image::Rgb([30, 60, 90]))
+        .save(&photo)
+        .unwrap();
+    fs::write(&video, b"mp4 test bytes").unwrap();
+    assert!(!output.exists(), "job output never creates public folder");
+    lock(&state.runtime).unwrap().last_output_path = photo.to_string_lossy().into();
+    let original = authorize_result_for_copy(&state, &photo.to_string_lossy()).unwrap();
+    assert_eq!(
+        save_studio_copy(&state, &original, None).unwrap().name,
+        "photo.png"
+    );
+    let first = fs::read(output.join("photo.png")).unwrap();
+    assert_eq!(first, fs::read(&photo).unwrap());
+    BEFORE_SAVE_COPY_PUBLISH
+        .with(|cell| cell.set(Some(Box::new(|dest| fs::write(dest, b"raced").unwrap()))));
+    let second = save_studio_copy(&state, &original, None).unwrap();
+    assert_ne!(second.name, "photo.png");
+    assert_eq!(fs::read(output.join("photo_1.png")).unwrap(), b"raced");
+    assert_eq!(fs::read(output.join(second.name)).unwrap(), first);
+    assert_eq!(fs::read(output.join("photo.png")).unwrap(), first);
+    let adjustments = serde_json::from_value(json!({"exposure":30,"brightness":0,"highlights":0,"shadows":0,"contrast":0,"warmth":0,"saturation":0})).unwrap();
+    let adjusted = save_studio_copy(&state, &original, Some(adjustments)).unwrap();
+    assert_eq!(adjusted.name, "photo_adjusted.png");
+    assert_eq!(image::open(output.join(&adjusted.name)).unwrap().width(), 3);
+    assert_eq!(
+        fs::read(&photo).unwrap(),
+        first,
+        "explicit adjustment does not replace the original"
+    );
+    lock(&state.runtime).unwrap().last_output_path = video.to_string_lossy().into();
+    let source = authorize_result_for_copy(&state, &video.to_string_lossy()).unwrap();
+    let saved = save_studio_copy(&state, &source, None).unwrap();
+    assert_eq!(saved.name, "video.mp4");
+    assert_eq!(
+        fs::read(output.join(saved.name)).unwrap(),
+        b"mp4 test bytes"
+    );
+    assert_eq!(reveal_saved_copy_target(&state).unwrap(), output);
+    assert!(fs::read_dir(&output).unwrap().all(|entry| !entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .ends_with(".tmp")));
+}
+
+#[test]
+fn studio_manual_save_refuses_private_destination_and_ungranted_folder() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let state = AppState::from_paths(AppPaths::under(&root.join("app"))).unwrap();
+    assert!(
+        check_studio_save_candidate(&state, &state.paths.default_output.to_string_lossy()).is_err()
+    );
+    let ungranted = root.join("ungranted");
+    assert!(check_studio_save_folder(&state, &ungranted.to_string_lossy()).is_err());
+    assert!(!ungranted.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn studio_manual_save_refuses_redirected_folders_and_keeps_raced_directory_intact() {
+    use std::os::unix::fs::symlink;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let state = AppState::from_paths(AppPaths::under(&root.join("app"))).unwrap();
+    let output = root.join("public");
+    let outside = root.join("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    fs::create_dir(&output).unwrap();
+    state.grants.grant_output_folder(&output);
+    lock(&state.settings).unwrap().studio_save_directory = Some(output.to_string_lossy().into());
+    fs::remove_dir(&output).unwrap();
+    symlink(&outside, &output).unwrap();
+    assert!(studio_save_folder(&state).is_err());
+    fs::remove_file(&output).unwrap();
+    fs::create_dir(&output).unwrap();
+    let original = prepare_studio_job_directory(&state)
+        .unwrap()
+        .join("video.mp4");
+    fs::write(&original, b"result").unwrap();
+    let moved = root.join("moved-output");
+    let output2 = output.clone();
+    let moved2 = moved.clone();
+    BEFORE_SAVE_COPY_PUBLISH.with(|cell| {
+        cell.set(Some(Box::new(move |_| {
+            fs::rename(&output2, &moved2).unwrap();
+            fs::create_dir(&output2).unwrap();
+            fs::write(output2.join("video.mp4"), b"replacement").unwrap();
+        })))
+    });
+    assert!(save_studio_copy(&state, &original, None).is_err());
+    assert_eq!(fs::read(output.join("video.mp4")).unwrap(), b"replacement");
+    assert!(!moved.join("video.mp4").exists());
+    assert_eq!(fs::read_dir(&moved).unwrap().count(), 0);
+}
+
+#[test]
+fn studio_migrated_settings_keep_manual_folder_and_disable_previous_automatic_modes() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = AppPaths::under(directory.path());
+    let original = UiSettings::default();
+    assert!(serde_json::to_value(&original)
+        .unwrap()
+        .get("studio_save_directory")
+        .is_none());
+    let mut settings = UiSettings {
+        output_directory: "/old/public/folder".into(),
+        output_location: Some(crate::types::OutputLocation::Beside),
+        open_output_on_finish: true,
+        video_container: "sequence".into(),
+        video_codec: "png16".into(),
+        ..UiSettings::default()
+    };
+    crate::settings::apply_studio_defaults(&paths, &mut settings);
+    assert_eq!(
+        settings.output_directory,
+        paths.default_output.to_string_lossy()
+    );
+    assert_eq!(
+        settings.output_location,
+        Some(crate::types::OutputLocation::Folder)
+    );
+    assert!(!settings.open_output_on_finish);
+    assert_eq!(settings.video_container, "mp4");
+    assert_eq!(settings.video_codec, "auto");
+    assert!(
+        Path::new(settings.studio_save_directory.as_deref().unwrap())
+            .ends_with(Path::new("Downloads").join("LocalSR Studio"))
+    );
+    let chosen = directory.path().join("user-choice");
+    settings.studio_save_directory = Some(chosen.to_string_lossy().into());
+    crate::settings::apply_studio_defaults(&paths, &mut settings);
+    assert_eq!(settings.studio_save_directory.as_deref(), chosen.to_str());
+    assert!(!chosen.exists());
+}
+
+#[test]
+fn studio_jobs_use_private_results_even_for_ask_beside_plugin_or_retry() {
+    // Run this focused test with LOCALSR_STUDIO_BUILD=1; the ordinary app keeps
+    // its original destination semantics, covered by c27_save_destinations.
+    if !crate::studio_build() {
+        return;
+    }
+    let (temp, state) = estimate_state();
+    let root = temp.path().canonicalize().unwrap();
+    let public = root.join("public-do-not-create");
+    let media = lock(&state.database)
+        .unwrap()
+        .get_media("a")
+        .unwrap()
+        .unwrap();
+    let private = prepare_studio_job_directory(&state).unwrap();
+    for mode in [
+        crate::types::OutputLocation::Ask,
+        crate::types::OutputLocation::Beside,
+    ] {
+        lock(&state.settings).unwrap().output_location = Some(mode);
+        let plan = Destinations::resolve(
+            &state,
+            [&media],
+            &std::collections::HashMap::new(),
+            false,
+            false,
+            &public.to_string_lossy(),
+            Some(&public.to_string_lossy()),
+        )
+        .unwrap();
+        assert_eq!(plan.by_media["a"].path, private);
+    }
+    let bindings = std::collections::HashMap::from([(
+        "a".into(),
+        VerifiedLaunchBinding {
+            folder: Some(VerifiedLaunchFolder {
+                path: public.clone(),
+                identity: crate::verified_dir::VerifiedDirHandle::open_existing(&private)
+                    .unwrap()
+                    .identity(),
+            }),
+            source_file_id: None,
+        },
+    )]);
+    let plan = Destinations::resolve(
+        &state,
+        [&media],
+        &bindings,
+        true,
+        false,
+        &public.to_string_lossy(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(plan.by_media["a"].path, private);
+    let mut job = json!({"type":"job_request","data":{"output_path":public.join("old.png")}});
+    assert_eq!(
+        retry_destination(&state, &job, &public.join("old.png")).unwrap(),
+        private.join("old.png")
+    );
+    // Even a pinned pre-upgrade public destination cannot run on the private-only build.
+    fs::create_dir(&public).unwrap();
+    job["data"]["expected_output_dir_identity"] = serde_json::to_value(
+        crate::verified_dir::VerifiedDirHandle::open_existing(&public)
+            .unwrap()
+            .identity(),
+    )
+    .unwrap();
+    assert!(queued_paths_allowed(&state, "old", &job, false).is_none());
+    assert_eq!(fs::read_dir(&public).unwrap().count(), 0);
+}
+
+#[test]
+fn studio_manual_save_folder_is_persisted_and_granted_after_restart() {
+    if !crate::studio_build() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let paths = AppPaths::under(&root.join("app"));
+    let state = AppState::from_paths(paths.clone()).unwrap();
+    let folder = root.join("new-folder");
+    assert!(!folder.exists());
+    let mut settings = lock(&state.settings).unwrap().clone();
+    assert!(settings.studio_save_directory.is_some());
+    state.grants.grant_output_folder(&folder);
+    settings.studio_save_directory = Some(folder.to_string_lossy().into());
+    save_settings_checked(&state, settings).unwrap();
+    assert!(!folder.exists());
+    drop(state);
+    let reopened = AppState::from_paths(paths).unwrap();
+    assert_eq!(
+        lock(&reopened.settings)
+            .unwrap()
+            .studio_save_directory
+            .as_deref(),
+        folder.to_str()
+    );
+    assert!(check_studio_save_folder(&reopened, &folder.to_string_lossy()).is_ok());
+    assert!(!folder.exists());
+}

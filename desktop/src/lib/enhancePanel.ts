@@ -138,6 +138,7 @@ function outputFolder(
   tr: Translator = translate,
 ): string {
   if (options.includeFolder === false) return '';
+  if (typeof settings.studio_save_directory === 'string') return tr('studio.export.summary');
   const mode = settings.output_location ?? 'folder';
   const destination =
     mode === 'beside'
@@ -298,7 +299,7 @@ export function outputTitle(
     !options.audioDisabled &&
     !options.slowMotion;
   const audioNote = audioCleaned ? tr('enhance.outputSummary.audioCleanedNote') : '';
-  if (settings.output_location === 'beside') {
+  if (typeof settings.studio_save_directory !== 'string' && settings.output_location === 'beside') {
     const base = options.besideFolder
       ? tr('enhance.outputSummary.savedNextToIn', { folder: options.besideFolder })
       : tr('enhance.outputSummary.savedNextToEach');

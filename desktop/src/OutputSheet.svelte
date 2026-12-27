@@ -111,13 +111,14 @@
     { value: '8' as PhotoBitDepth, label: $t('output.bitDepth.bits', { bits: 8 }) },
     { value: '16' as PhotoBitDepth, label: $t('output.bitDepth.bits', { bits: 16 }) },
   ];
+  $: studioManualSave = typeof settings.studio_save_directory === 'string';
   $: containers = containerChoices(
     capabilities,
     settings.video_container,
     features,
     $t,
     userFfmpeg,
-  );
+  ).filter((choice) => !studioManualSave || choice.value !== 'sequence');
   $: codecs = codecsForContainer(settings.video_container ?? 'mp4', capabilities, userFfmpeg);
   // Lossless FFV1, ProRes and the image sequences have no quality setting.
   $: hasCrf =
@@ -355,6 +356,9 @@
           </option>{/each}
       </select>
     </div>
+    {#if studioManualSave}<p class="settings-note">
+        {$t('studio.export.sequenceUnavailable')}
+      </p>{/if}
     <div class="field-row">
       <span class="label-with-tip">
         <label for="video-codec">{$t('output.videoCodec.label')}</label><HelpTip

@@ -141,6 +141,12 @@ impl AppPaths {
             ),
             None => (data_local.join("LocalSR"), cache.to_path_buf()),
         };
+        // Keep completed Studio results inside its own profile, never on the desktop.
+        let default_output = if crate::studio_build() {
+            shared_root.join("Results")
+        } else {
+            default_output
+        };
         let next_root = shared_root.join("next");
         #[cfg(debug_assertions)]
         let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -288,7 +294,14 @@ pub(crate) struct ProtectedSet {
 impl ProtectedSet {
     pub(crate) fn configured_directories(settings: &crate::types::UiSettings) -> Self {
         let mut protected = Self::default();
-        for dir in [&settings.output_directory, &settings.model_directory] {
+        for dir in [
+            Some(settings.output_directory.as_str()),
+            Some(settings.model_directory.as_str()),
+            settings.studio_save_directory.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             if !dir.trim().is_empty() {
                 protected.insert(PathBuf::from(dir.trim()));
             }
@@ -1636,7 +1649,11 @@ pub(crate) fn run_uninstall_cleanup(
     for candidate_file in [&paths.settings, &settings_previous, &paths.legacy_settings] {
         if let Ok(raw) = std::fs::read_to_string(candidate_file) {
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) {
-                for key in ["output_directory", "model_directory"] {
+                for key in [
+                    "output_directory",
+                    "model_directory",
+                    "studio_save_directory",
+                ] {
                     for dir in [
                         json.get(key).and_then(|v| v.as_str()),
                         json.get("ui")

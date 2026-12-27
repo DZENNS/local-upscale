@@ -127,8 +127,45 @@ fn encode(
     {
         return Err(AppError::Validation("Photo adjustments require PNG".into()));
     }
+    let folder = destination
+        .parent()
+        .ok_or_else(|| AppError::Validation("Choose a folder".into()))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
+    encode_adjusted_png(
+        std::fs::File::open(source)?,
+        temporary.as_file_mut(),
+        adjustments,
+        expected.is_some(),
+    )?;
+    if let Some(expected) = expected {
+        let digest = crate::catalog::sha256_file(temporary.path())?;
+        crate::results::ensure_not_linked(source)?;
+        if crate::catalog::sha256_file(source)? != expected {
+            return Err(AppError::Validation(
+                "Photo changed during adjustment".into(),
+            ));
+        }
+        temporary.persist(destination).map_err(|e| e.error)?;
+        Ok(digest)
+    } else {
+        temporary
+            .persist_noclobber(destination)
+            .map_err(|e| e.error)?;
+        Ok(String::new())
+    }
+}
+
+/// Encode through already-open files for Studio manual Save; neither the source file
+/// nor the output directory can be redirected by replacing its path during export.
+pub(crate) fn encode_adjusted_png(
+    source: std::fs::File,
+    destination: &mut std::fs::File,
+    adjustments: Adjustments,
+    preserve_narrow: bool,
+) -> AppResult<()> {
+    adjustments.validate()?;
     let bad_image = |e: image::ImageError| AppError::Validation(e.to_string());
-    let mut decoder = ImageReader::open(source)?
+    let mut decoder = ImageReader::new(std::io::BufReader::new(source))
         .with_guessed_format()?
         .into_decoder()
         .map_err(bad_image)?;
@@ -147,7 +184,7 @@ fn encode(
     // In-place and preserve the original engine output depth and alpha. Save
     // adjusted copies as 16 bit as before. DynamicImage::as_bytes borrows the
     // native-endian pixels; no second full-resolution allocation is required.
-    let narrow = expected.is_some() && depth == 1;
+    let narrow = preserve_narrow && depth == 1;
     let pixels = match (narrow, alpha) {
         (true, true) => {
             let mut p = image.into_rgba8();
@@ -170,11 +207,7 @@ fn encode(
             image::DynamicImage::ImageRgb16(p)
         }
     };
-    let folder = destination
-        .parent()
-        .ok_or_else(|| AppError::Validation("Choose a folder".into()))?;
-    let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
-    let mut encoder = image::codecs::png::PngEncoder::new(temporary.as_file_mut());
+    let mut encoder = image::codecs::png::PngEncoder::new(destination);
     if let Some(profile) = profile {
         encoder
             .set_icc_profile(profile)
@@ -188,22 +221,7 @@ fn encode(
             pixels.color().into(),
         )
         .map_err(bad_image)?;
-    if let Some(expected) = expected {
-        let digest = crate::catalog::sha256_file(temporary.path())?;
-        crate::results::ensure_not_linked(source)?;
-        if crate::catalog::sha256_file(source)? != expected {
-            return Err(AppError::Validation(
-                "Photo changed during adjustment".into(),
-            ));
-        }
-        temporary.persist(destination).map_err(|e| e.error)?;
-        Ok(digest)
-    } else {
-        temporary
-            .persist_noclobber(destination)
-            .map_err(|e| e.error)?;
-        Ok(String::new())
-    }
+    Ok(())
 }
 
 #[cfg(test)]

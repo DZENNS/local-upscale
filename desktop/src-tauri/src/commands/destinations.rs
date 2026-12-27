@@ -58,6 +58,16 @@ impl Destinations {
         let section_folder = section
             .then(|| prepare_section_directory(state).and_then(JobDestination::folder))
             .transpose()?;
+        if crate::studio_build() {
+            let private = match section_folder {
+                Some(cache) => cache,
+                None => JobDestination::folder(prepare_studio_job_directory(state)?)?,
+            };
+            for item in media {
+                plan.by_media.insert(item.id.clone(), private.clone());
+            }
+            return Ok(plan);
+        }
         let mut shared = None;
         let mut beside_folders = HashMap::<PathBuf, Option<JobDestination>>::new();
         let mut fallback_counts = BTreeMap::<OutputFallbackKind, u32>::new();

@@ -1387,7 +1387,9 @@ fn scan_media_folder_details(state: &AppState, path: &str) -> AppResult<FolderSc
         paths,
         results_left_out,
         queue_running,
-        output_directory: (mode == OutputLocation::Folder && !queue_running)
+        output_directory: (!crate::studio_build()
+            && mode == OutputLocation::Folder
+            && !queue_running)
             .then(|| directory.join("LocalSR Results")),
     })
 }
@@ -3128,8 +3130,23 @@ pub fn save_settings(
 
 /// Settings are saved also while jobs wait or run (EQ H-5): a queued job's request was
 /// built when it was queued and does not read them again.
-pub(crate) fn save_settings_checked(state: &AppState, settings: UiSettings) -> AppResult<()> {
+pub(crate) fn save_settings_checked(state: &AppState, mut settings: UiSettings) -> AppResult<()> {
     crate::updates::ensure_not_installing(state)?;
+    if crate::studio_build() {
+        if settings
+            .studio_save_directory
+            .as_deref()
+            .is_none_or(|path| path.trim().is_empty())
+        {
+            settings.studio_save_directory = lock(&state.settings)?.studio_save_directory.clone();
+        }
+        crate::settings::apply_studio_defaults(&state.paths, &mut settings);
+        if let Some(folder) = settings.studio_save_directory.as_deref() {
+            check_studio_save_folder(state, folder)?;
+        }
+    } else {
+        settings.studio_save_directory = None;
+    }
     validate_settings(&settings)?;
     {
         let edit_entries = crate::editing::bundled_entries()?;
@@ -3184,6 +3201,9 @@ fn replace_settings(state: &AppState, mut settings: UiSettings) -> AppResult<()>
         keep_update_switches(&current, &mut settings);
         crate::device_identity::carry_device_identity(&current, &mut settings, &capabilities);
         state.resolve_portable_output_mode(&current, &mut settings);
+        if crate::studio_build() {
+            crate::settings::apply_studio_defaults(&state.paths, &mut settings);
+        }
         std::mem::replace(&mut *current, settings)
     };
     if let Err(error) = state.write_settings() {
@@ -3196,17 +3216,26 @@ fn replace_settings(state: &AppState, mut settings: UiSettings) -> AppResult<()>
 }
 
 fn reconcile_persisted_grants(state: &AppState) -> AppResult<()> {
-    let (output_directory, custom_model_path, custom_models, custom_edit_model) = {
+    let (
+        output_directory,
+        studio_save_directory,
+        custom_model_path,
+        custom_models,
+        custom_edit_model,
+    ) = {
         let current = lock(&state.settings)?;
         (
             current.output_directory.clone(),
+            current.studio_save_directory.clone(),
             current.custom_model_path.clone(),
             current.custom_models.clone(),
             current.custom_edit_model.clone(),
         )
     };
     let recipes = lock(&state.recipes)?.clone();
-    state.grants.reconcile_outputs(&output_directory);
+    state
+        .grants
+        .reconcile_outputs(&output_directory, studio_save_directory.as_deref());
     state.grants.reconcile_models(
         &custom_model_path,
         &custom_models,
@@ -3522,7 +3551,9 @@ pub(crate) fn apply_preference(state: &AppState, name: &str, value: &Value) -> A
             "auto_detect_content" => settings.auto_detect_content = bool_value()?,
             "hardware_aware_presets" => settings.hardware_aware_presets = bool_value()?,
             "video_compare_webgl" => settings.video_compare_webgl = bool_value()?,
-            "open_output_on_finish" => settings.open_output_on_finish = bool_value()?,
+            "open_output_on_finish" => {
+                settings.open_output_on_finish = !crate::studio_build() && bool_value()?
+            }
             "auto_recipe_on_open" => settings.auto_recipe_on_open = bool_value()?,
             "festive_snow" => settings.festive_snow = bool_value()?,
             "appearance" => {
@@ -4208,7 +4239,8 @@ fn start_jobs_at(state: &AppState, mut input: StartBatchInput, press: Instant) -
     }
     input.device = resolve_device(state, &input.device)?;
     state.programs.check(&input.external_ffmpeg_path)?;
-    if !input.output_directory.trim().is_empty()
+    if !crate::studio_build()
+        && !input.output_directory.trim().is_empty()
         && input.launch_ids.is_empty()
         && input.video_range.is_none()
         && lock(&state.settings)?.output_location.unwrap_or_default()
@@ -5268,6 +5300,21 @@ fn queued_paths_allowed(
     output.file_name()?;
     let parent = output.parent()?;
     let identity = VerifiedDirHandle::open_existing(parent).ok()?.identity();
+    if crate::studio_build()
+        && !is_section_output(state, request, identity)
+        && !VerifiedDirHandle::open_existing(&state.paths.default_output)
+            .is_ok_and(|directory| directory.identity() == identity)
+    {
+        // Pre-upgrade queued jobs may have captured an external output folder.
+        // They must never resume writing there. Retry will select the private Results folder.
+        return None;
+    }
+    if crate::studio_build()
+        && request["type"] == "video_job_request"
+        && data["container"] == "sequence"
+    {
+        return None;
+    }
     let pinned =
         serde_json::from_value::<FileIdentity>(data["expected_output_dir_identity"].clone())
             .is_ok_and(|expected| expected == identity);
@@ -5799,19 +5846,27 @@ pub(crate) fn retry_job_checked(
         .to_owned();
     let from_launch =
         serde_json::from_str::<ResultUi>(&source.ui_json).is_ok_and(|ui| ui.launch_folder);
-    if from_launch {
+    if from_launch && !crate::studio_build() {
         return Err(AppError::Validation(
             "This job saved its result in the folder a plugin asked for, which is used only once. Start the photo again, from the plugin or in LocalSR.".into(),
         ));
     }
-    let output_path = Path::new(&original_output);
-    let dir_identity = verify_retry_output_directory(state, &request, &media, output_path)?;
+    if crate::studio_build()
+        && request_type == "video_job_request"
+        && request["data"]["container"] == "sequence"
+    {
+        return Err(AppError::Validation(
+            "Choose a single video file format in LocalSR Studio and start again.".into(),
+        ));
+    }
+    let output_path = retry_destination(state, &request, Path::new(&original_output))?;
+    let dir_identity = verify_retry_output_directory(state, &request, &media, &output_path)?;
     request["data"]["expected_output_dir_identity"] = serde_json::to_value(dir_identity)?;
     let mut prepared_children = Vec::with_capacity(checked_children.len());
     for (child, mut child_request) in checked_children {
         let child_from_launch =
             serde_json::from_str::<ResultUi>(&child.ui_json).is_ok_and(|ui| ui.launch_folder);
-        if child_from_launch {
+        if child_from_launch && !crate::studio_build() {
             return Err(AppError::Validation(
                 "This job saved its result in the folder a plugin asked for, which is used only once. Start the photo again, from the plugin or in LocalSR.".into(),
             ));
@@ -5821,7 +5876,8 @@ pub(crate) fn retry_job_checked(
             .filter(|path| !path.trim().is_empty())
             .ok_or_else(|| AppError::Validation("The failed job has no output path.".into()))?
             .to_owned();
-        let child_output_path = PathBuf::from(&child_original_output);
+        let child_output_path =
+            retry_destination(state, &child_request, Path::new(&child_original_output))?;
         let child_dir_identity =
             verify_retry_output_directory(state, &child_request, &media, &child_output_path)?;
         child_request["data"]["expected_output_dir_identity"] =
@@ -5846,14 +5902,14 @@ pub(crate) fn retry_job_checked(
     let retry_base_output = match new_scale {
         Some(scale) => {
             let input_path = request["data"]["image_path"].as_str().unwrap_or_default();
-            retry_scaled_output_path(output_path, input_path, old_scale, had_target_size, scale)
+            retry_scaled_output_path(&output_path, input_path, old_scale, had_target_size, scale)
         }
-        None => output_path.to_path_buf(),
+        None => output_path,
     };
 
     let new_job_id = Uuid::new_v4().to_string();
     let media_id = source.media_id.clone();
-    let ui_json = source.ui_json;
+    let ui_json = retry_result_ui_json(source.ui_json)?;
     let queued = database.admit_jobs(|reserved| {
         let retry_output = reserve_retry_output(&retry_base_output, reserved);
         request["data"]["job_id"] = Value::String(new_job_id.clone());
@@ -5884,7 +5940,7 @@ pub(crate) fn retry_job_checked(
                 id: new_child_id,
                 media_id: child.media_id,
                 request_json: serde_json::to_string(&child_request)?,
-                ui_json: child.ui_json,
+                ui_json: retry_result_ui_json(child.ui_json)?,
                 chained_from: Some(new_job_id.clone()),
             });
         }
@@ -5894,6 +5950,33 @@ pub(crate) fn retry_job_checked(
     hold_queued_models(state, &queued);
     crate::stay_awake::sync(state);
     Ok(())
+}
+
+fn retry_result_ui_json(raw: String) -> AppResult<String> {
+    if crate::studio_build() {
+        if let Ok(mut ui) = serde_json::from_str::<ResultUi>(&raw) {
+            if ui.launch_folder {
+                ui.launch_folder = false;
+                return ui_json(Some(&ui));
+            }
+        }
+    }
+    Ok(raw)
+}
+
+fn retry_destination(state: &AppState, request: &Value, original: &Path) -> AppResult<PathBuf> {
+    if !crate::studio_build() {
+        return Ok(original.to_path_buf());
+    }
+    let name = original
+        .file_name()
+        .ok_or_else(|| AppError::Validation("The failed job has no output name.".into()))?;
+    let folder = if crate::results::is_section_request(request) {
+        prepare_section_directory(state)?
+    } else {
+        prepare_studio_job_directory(state)?
+    };
+    Ok(folder.join(name))
 }
 
 fn verify_retry_output_directory(
@@ -9808,6 +9891,179 @@ pub(crate) fn save_result_copy(
     Ok(SavedCopy { name })
 }
 
+fn check_studio_save_candidate(state: &AppState, requested: &str) -> AppResult<PathBuf> {
+    let path = Path::new(requested);
+    if requested.len() > 4096
+        || requested.contains('\0')
+        || !path.is_absolute()
+        || !crate::grants::is_local_volume(path)
+    {
+        return Err(AppError::Validation(
+            "Choose a local folder to save results.".into(),
+        ));
+    }
+    let engine_roots = crate::settings::state_engine_roots(state);
+    crate::settings::reject_engine_folder(path, "output folder", &engine_roots)?;
+    let resolved = crate::grants::resolve_path(path)?;
+    crate::settings::reject_engine_folder(&resolved, "output folder", &engine_roots)?;
+    // Never make the private profile, model, or cache directory the user-facing
+    // export folder. Existing user results and the old app profile stay untouched.
+    let private = state
+        .paths
+        .model_root
+        .parent()
+        .unwrap_or(&state.paths.next_root);
+    for root in [
+        private,
+        state.paths.cache_base.join("LocalSR").as_path(),
+        state.paths.default_output.as_path(),
+    ] {
+        let root = crate::grants::resolve_path(root)?;
+        if resolved.starts_with(root) {
+            return Err(AppError::Validation(
+                "Choose a folder outside LocalSR Studio’s private profile.".into(),
+            ));
+        }
+    }
+    crate::verified_dir::VerifiedDirHandle::deepest_existing_ancestor(path)
+        .map_err(|error| crate::cancellation::output_dir_error(path, error))?;
+    Ok(resolved)
+}
+
+fn check_studio_save_folder(state: &AppState, requested: &str) -> AppResult<PathBuf> {
+    let path = check_studio_save_candidate(state, requested)?;
+    let granted = state.grants.check_output_folder(Path::new(requested))?;
+    if granted != path {
+        return Err(AppError::Validation(
+            "Choose a local folder to save results.".into(),
+        ));
+    }
+    Ok(path)
+}
+
+fn studio_save_folder(state: &AppState) -> AppResult<crate::verified_dir::VerifiedDirHandle> {
+    use crate::verified_dir::VerifiedDirHandle;
+    let requested = lock(&state.settings)?
+        .studio_save_directory
+        .clone()
+        .ok_or_else(|| AppError::Validation("Choose a local folder to save results.".into()))?;
+    let resolved = check_studio_save_folder(state, &requested)?;
+    #[cfg(target_os = "macos")]
+    if let Ok(relative) = Path::new(&requested).strip_prefix("/Volumes") {
+        if let Some(volume) = relative.components().next() {
+            // Do not recreate an unmounted external disk’s folder on the startup disk.
+            if !Path::new("/Volumes").join(volume).is_dir() {
+                return Err(AppError::Validation(
+                    "The selected disk is unavailable. Reconnect it or choose another folder."
+                        .into(),
+                ));
+            }
+        }
+    }
+    let directory = VerifiedDirHandle::open_or_create_private(Path::new(&requested))
+        .map_err(|error| crate::cancellation::output_dir_error(Path::new(&requested), error))?;
+    if VerifiedDirHandle::open_existing(&resolved)?.identity() != directory.identity() {
+        return Err(AppError::Validation(
+            "The output folder has changed. Choose it again.".into(),
+        ));
+    }
+    Ok(directory)
+}
+
+/// Explicit Studio save: copy a pinned result into a pinned directory, publish it
+/// atomically with NO REPLACE, and choose a new suffix if another process won the name.
+/// The user may save several copies; the original processing result is never changed.
+fn save_studio_copy(
+    state: &AppState,
+    source: &Path,
+    adjustments: Option<crate::photo_adjustment::Adjustments>,
+) -> AppResult<SavedCopy> {
+    use crate::verified_dir::VerifiedDirHandle;
+    let source_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| AppError::Validation("Choose a file name".into()))?;
+    let source_parent = source.parent().ok_or_else(|| {
+        AppError::Validation("The result is no longer where it was saved.".into())
+    })?;
+    let source_directory = VerifiedDirHandle::open_existing(source_parent)?;
+    let (mut input, _, _) = source_directory.open_regular_file_ro(source_name, false)?;
+    let directory = studio_save_folder(state)?;
+    let requested_name = if adjustments.is_some() {
+        let stem = source
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("LocalSR");
+        format!(
+            "{}_adjusted.png",
+            fit_stem(
+                stem,
+                MAX_FILE_NAME_BYTES.saturating_sub("_adjusted.png".len())
+            )
+        )
+    } else {
+        source_name.to_owned()
+    };
+    let original = directory.path().join(requested_name);
+    let temporary = format!(".localsr-copy-{}.tmp", Uuid::new_v4());
+    let (mut writer, identity) = directory
+        .create_new_rw_file(&temporary)
+        .map_err(|error| map_save_copy_io_error(error, source, directory.path()))?;
+    let result = (|| -> AppResult<PathBuf> {
+        if let Some(adjustments) = adjustments {
+            crate::photo_adjustment::encode_adjusted_png(input, &mut writer, adjustments, false)?;
+        } else {
+            std::io::copy(&mut input, &mut writer)
+                .map_err(|error| map_save_copy_io_error(error, source, directory.path()))?;
+        }
+        writer.sync_all()?;
+        let mut reserved = ReservedOutputs::default();
+        for _ in 0..10_000 {
+            let destination = reserve_retry_output(&original, &mut reserved);
+            let name = destination
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or_else(|| AppError::Validation("Choose a file name".into()))?;
+            #[cfg(test)]
+            if let Some(hook) = BEFORE_SAVE_COPY_PUBLISH.with(|cell| cell.take()) {
+                hook(&destination);
+            }
+            // Refuse to publish through a stale pathname even though the pinned directory
+            // would prevent a redirection. This also keeps Finder’s recorded path accurate.
+            if VerifiedDirHandle::open_existing(directory.path())?.identity()
+                != directory.identity()
+            {
+                return Err(AppError::Validation(
+                    "The output folder has changed. Choose it again.".into(),
+                ));
+            }
+            match directory.rename_child_file_no_replace(&temporary, &writer, name) {
+                Ok(()) => {
+                    return Ok(directory
+                        .canonical_path_of_open_file(name, &writer)
+                        .unwrap_or(destination))
+                }
+                Err(error) if is_already_exists_io(&error) => continue,
+                Err(error) => return Err(map_save_copy_io_error(error, source, directory.path())),
+            }
+        }
+        Err(AppError::Validation(
+            "Choose another name or folder.".into(),
+        ))
+    })();
+    if result.is_err() {
+        let _ = directory.delete_open_file(&temporary, writer, identity);
+    }
+    let destination = result?;
+    let name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("LocalSR")
+        .to_owned();
+    *lock(&state.last_saved_copy)? = Some(destination);
+    Ok(SavedCopy { name })
+}
+
 /// The folder the Save as panel starts in where the system keeps none (Linux): the folder of
 /// the last copy while it is there, otherwise the result's own folder.
 fn save_as_start_folder(last_copy: Option<&Path>, result: &Path) -> Option<PathBuf> {
@@ -9826,21 +10082,53 @@ pub(crate) async fn save_adjusted_result(
     adjustments: crate::photo_adjustment::Adjustments,
 ) -> AppResult<Option<SavedCopy>> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(_dialog_guard) = state.try_acquire_file_dialog() else { return Ok(None); };
+    let Some(_dialog_guard) = state.try_acquire_file_dialog() else {
+        return Ok(None);
+    };
     let source = authorize_result_for_copy(&state, &path)?;
-    let stem = source.file_stem().and_then(|v| v.to_str()).unwrap_or("LocalSR");
-    let dialog = app.dialog().file()
-        .set_title(state.native_strings_snapshot().get("native.dialog.saveCopyTitle", "Save a copy"))
+    if crate::studio_build() {
+        let state_arc = state.inner().clone();
+        let saved = tauri::async_runtime::spawn_blocking(move || {
+            save_studio_copy(&state_arc, &source, Some(adjustments))
+        })
+        .await
+        .map_err(|error| AppError::Config(format!("could not save the copy: {error}")))??;
+        return Ok(Some(saved));
+    }
+    let stem = source
+        .file_stem()
+        .and_then(|v| v.to_str())
+        .unwrap_or("LocalSR");
+    let dialog = app
+        .dialog()
+        .file()
+        .set_title(
+            state
+                .native_strings_snapshot()
+                .get("native.dialog.saveCopyTitle", "Save a copy"),
+        )
         .set_file_name(format!("{stem}_adjusted.png"))
         .add_filter("PNG", &["png"]);
     let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
-        .await.map_err(|e| AppError::Config(e.to_string()))?;
-    let Some(picked) = picked else { return Ok(None); };
-    let destination = picked.into_path().map_err(|e| AppError::Validation(e.to_string()))?;
+        .await
+        .map_err(|e| AppError::Config(e.to_string()))?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let destination = picked
+        .into_path()
+        .map_err(|e| AppError::Validation(e.to_string()))?;
     let destination = ensure_result_extension(destination, Path::new("copy.png"));
-    let name = destination.file_name().ok_or_else(|| AppError::Validation("Choose a file name".into()))?.to_string_lossy().to_string();
-    tauri::async_runtime::spawn_blocking(move || crate::photo_adjustment::export(&source, &destination, adjustments))
-        .await.map_err(|e| AppError::Config(e.to_string()))??;
+    let name = destination
+        .file_name()
+        .ok_or_else(|| AppError::Validation("Choose a file name".into()))?
+        .to_string_lossy()
+        .to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::photo_adjustment::export(&source, &destination, adjustments)
+    })
+    .await
+    .map_err(|e| AppError::Config(e.to_string()))??;
     Ok(Some(SavedCopy { name }))
 }
 
@@ -9861,6 +10149,15 @@ pub async fn save_result_as(
             .await
             .map_err(|error| AppError::Config(format!("could not check the result: {error}")))??;
 
+    if crate::studio_build() {
+        let state_arc = state.inner().clone();
+        let saved = tauri::async_runtime::spawn_blocking(move || {
+            save_studio_copy(&state_arc, &source, None)
+        })
+        .await
+        .map_err(|error| AppError::Config(format!("could not save the copy: {error}")))??;
+        return Ok(Some(saved));
+    }
     let strings = state.native_strings_snapshot();
     let mut dialog = app
         .dialog()
@@ -9929,8 +10226,12 @@ pub fn reveal_saved_copy(state: State<'_, Arc<AppState>>) -> AppResult<()> {
 
 #[tauri::command]
 pub fn open_output_directory(state: State<'_, Arc<AppState>>) -> AppResult<()> {
-    let requested = lock(&state.settings)?.output_directory.clone();
-    let directory = prepare_output_directory(&state, &requested)?;
+    let directory = if crate::studio_build() {
+        studio_save_folder(&state)?.path().to_path_buf()
+    } else {
+        let requested = lock(&state.settings)?.output_directory.clone();
+        prepare_output_directory(&state, &requested)?
+    };
     let display = directory.to_string_lossy().into_owned();
     open_detached_coded(&directory, &display, "could not open the output folder")
 }
@@ -10287,6 +10588,9 @@ pub async fn choose_output_directory(
     if let Some(folder) = &picked {
         let engine_roots = crate::settings::state_engine_roots(&state);
         crate::settings::reject_engine_folder(folder, "output folder", &engine_roots)?;
+        if crate::studio_build() {
+            check_studio_save_candidate(&state, &folder.to_string_lossy())?;
+        }
     }
     Ok(accept_output_pick(&state, picked))
 }
@@ -11547,8 +11851,7 @@ pub fn open_source_page() -> AppResult<()> {
     )
 }
 
-pub(crate) const RELEASE_NOTES_URL: &str =
-    "https://localsr.com/release-notes/#release-v0.8.0-beta";
+pub(crate) const RELEASE_NOTES_URL: &str = "https://localsr.com/release-notes/#release-v0.8.0-beta";
 
 #[tauri::command]
 pub fn open_release_notes_page() -> AppResult<()> {
@@ -12188,7 +12491,8 @@ fn validate_start(input: &StartBatchInput, state: &AppState) -> AppResult<()> {
     state.programs.check(&input.external_ffmpeg_path)?;
     // A captured Folder destination also belongs to the request used by estimates.
     // Beside, Ask, launch folders and section clips resolve their own destination at admission.
-    if !input.output_directory.trim().is_empty()
+    if !crate::studio_build()
+        && !input.output_directory.trim().is_empty()
         && input.launch_ids.is_empty()
         && input.video_range.is_none()
         && lock(&state.settings)?.output_location.unwrap_or_default()
@@ -12265,7 +12569,10 @@ fn validate_settings(settings: &UiSettings) -> AppResult<()> {
     ) {
         return Err(AppError::Validation("unknown folder frames setting".into()));
     }
-    if !matches!(settings.language.as_str(), "system" | "en" | "zh-CN" | "de" | "ru") {
+    if !matches!(
+        settings.language.as_str(),
+        "system" | "en" | "zh-CN" | "de" | "ru"
+    ) {
         return Err(AppError::Validation("unknown language".into()));
     }
     if !settings.task.is_empty()
@@ -12882,6 +13189,11 @@ fn interpolation_choice_is_valid(target: &str, order: &str) -> bool {
 }
 
 fn validate_start_input(input: &StartBatchInput, external_codecs: bool) -> AppResult<()> {
+    if crate::studio_build() && input.task == "video" && input.video_container == "sequence" {
+        return Err(AppError::Validation(
+            "Choose a single video file format in LocalSR Studio.".into(),
+        ));
+    }
     let settings = UiSettings {
         interface_scale: 100,
         batch_mode: input.batch_mode,
@@ -15097,6 +15409,13 @@ pub(crate) fn patch_plan(
 /// (`cache_cleanup::entries`).
 fn prepare_section_directory(state: &AppState) -> AppResult<PathBuf> {
     let root = &state.paths.sections_root;
+    if crate::studio_build() {
+        return Ok(
+            crate::verified_dir::VerifiedDirHandle::open_or_create_private(root)?
+                .path()
+                .to_path_buf(),
+        );
+    }
     fs::create_dir_all(root)?;
     // A link in the cache folder must not send a clip somewhere else; the cleanup refuses
     // links too.
@@ -15211,7 +15530,8 @@ fn validate_launch_outputs(
     for (id, _) in &paths {
         if let Some(binding) = asked.get(id) {
             let folder = match &binding.folder {
-                Some(approved) => Some(prepare_launch_folder(approved)?),
+                Some(approved) if !crate::studio_build() => Some(prepare_launch_folder(approved)?),
+                Some(_) => None,
                 None => None,
             };
             bindings.insert(
@@ -15256,6 +15576,15 @@ fn prepare_launch_folder(
         path: canonical,
         identity: handle.identity(),
     })
+}
+
+fn prepare_studio_job_directory(state: &AppState) -> AppResult<PathBuf> {
+    let folder = &state.paths.default_output;
+    // Do not follow a link from the private profile to a public directory.
+    let directory = crate::verified_dir::VerifiedDirHandle::open_or_create_private(folder)
+        .map_err(|error| crate::cancellation::output_dir_error(folder, error))?;
+    state.grants.check_output_folder(directory.path())?;
+    Ok(directory.path().to_path_buf())
 }
 
 fn prepare_output_directory(state: &AppState, requested: &str) -> AppResult<PathBuf> {

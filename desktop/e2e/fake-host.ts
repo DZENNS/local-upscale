@@ -4263,6 +4263,7 @@ function hostScript(scenario: Scenario): void {
         return { name: scenario.saveAs?.name ?? 'Cliffs at dusk.png' };
       }
       case 'reveal_saved_copy':
+      case 'open_output_directory':
         return null;
       case 'select_media':
         for (const media of snapshot.media) media.selected = media.id === args.id;

@@ -91,7 +91,11 @@ impl GrantRegistry {
                 state.media_files.insert(resolved);
             }
         }
-        seed_outputs(&mut state, &settings.output_directory);
+        seed_outputs(
+            &mut state,
+            &settings.output_directory,
+            settings.studio_save_directory.as_deref(),
+        );
         seed_models(
             &mut state,
             &settings.custom_model_path,
@@ -227,9 +231,9 @@ impl GrantRegistry {
         }
     }
 
-    pub fn reconcile_outputs(&self, output_directory: &str) {
+    pub fn reconcile_outputs(&self, output_directory: &str, studio_save_directory: Option<&str>) {
         if let Ok(mut state) = self.inner.lock() {
-            seed_outputs(&mut state, output_directory);
+            seed_outputs(&mut state, output_directory, studio_save_directory);
         }
     }
 
@@ -606,11 +610,19 @@ fn seed_model_root(state: &mut RegistryState, model_directory: &str) {
     state.persisted_model_folders = next_persisted;
 }
 
-fn seed_outputs(state: &mut RegistryState, output_directory: &str) {
+fn seed_outputs(
+    state: &mut RegistryState,
+    output_directory: &str,
+    studio_save_directory: Option<&str>,
+) {
     let mut next_persisted = HashSet::new();
     // The exact string that was checked when it was saved: a trimmed copy could name
     // another folder.
-    if !output_directory.is_empty() {
+    for output_directory in [Some(output_directory), studio_save_directory]
+        .into_iter()
+        .flatten()
+        .filter(|path| !path.is_empty())
+    {
         if let Ok(resolved) = resolve_path(Path::new(output_directory)) {
             if state.default_output.as_ref() != Some(&resolved) {
                 next_persisted.insert(resolved);
@@ -1030,7 +1042,7 @@ mod tests {
         fs::create_dir_all(&export).unwrap();
         fs::write(&model, b"m").unwrap();
         let spaced = format!("{} ", export.to_string_lossy());
-        registry.reconcile_outputs(&spaced);
+        registry.reconcile_outputs(&spaced, None);
         // Windows drops trailing spaces from path names, so there both spellings name the
         // folder that was chosen; elsewhere they are two different folders.
         #[cfg(not(windows))]

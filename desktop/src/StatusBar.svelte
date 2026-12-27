@@ -72,7 +72,8 @@
         phrase: thisOnePhrase,
       })
     : actionThisOne;
-  $: askEllipsis = view.settings.output_location === 'ask' ? '…' : '';
+  $: studioManualSave = typeof view.settings.studio_save_directory === 'string';
+  $: askEllipsis = !studioManualSave && view.settings.output_location === 'ask' ? '…' : '';
 
   $: isRunning = Boolean(
     view.runtime.active_job_id || view.queueStuck || view.optimisticRun || view.startingEngine,
@@ -401,6 +402,8 @@
     const fallback = view.runtime.output_fallbacks?.[0];
     const fallbackNote = fallback ? outputFallbackText(fallback, $t) : '';
     if (fallbackNote) return { text: fallbackNote, title: fallbackNote, role: 'status' };
+    if (studioManualSave && view.resultActionsVisible && view.canSaveResultAs)
+      return { text: $t('studio.export.readyNotice'), role: 'status' };
     if (showingQueueSummary) return { text: '' };
     if (view.downloadedNote && !isFailureLine)
       return { text: view.downloadedNote, title: view.downloadedNote, role: 'status' };
@@ -517,10 +520,14 @@
   $: showDownloadCancelDirect = Boolean(canCancelDownloads && usedAfterRetry < 3);
   $: usedAfterDl = usedAfterRetry + (showDownloadCancelDirect ? 1 : 0);
 
-  $: showRevealDirect = Boolean(view.resultActionsVisible && usedAfterDl < 3);
+  $: showRevealDirect = Boolean(
+    view.resultActionsVisible && usedAfterDl < (studioManualSave ? 2 : 3),
+  );
   $: usedAfterReveal = usedAfterDl + (showRevealDirect ? 1 : 0);
 
-  $: showOpenDirect = Boolean(view.resultActionsVisible && usedAfterReveal < 3);
+  $: showOpenDirect = Boolean(
+    !studioManualSave && view.resultActionsVisible && usedAfterReveal < 3,
+  );
 
   $: moreItems = ((): MoreMenuItem[] => {
     const items: MoreMenuItem[] = [];
@@ -538,11 +545,13 @@
         items.push({
           id: 'reveal',
           label: view.resultActions.reveal,
-          title: $t('statusBar.action.showInFolderTitle', { name: view.selectedOutputName }),
+          title: studioManualSave
+            ? $t('studio.export.showFolder')
+            : $t('statusBar.action.showInFolderTitle', { name: view.selectedOutputName }),
           onSelect: () => void actions.revealResult(),
         });
       }
-      if (!showOpenDirect) {
+      if (!studioManualSave && !showOpenDirect) {
         items.push({
           id: 'open',
           label: view.resultActions.open,
@@ -550,7 +559,7 @@
           onSelect: () => void actions.openResult(),
         });
       }
-      if (view.canSaveResultAs) {
+      if (!studioManualSave && view.canSaveResultAs) {
         items.push({
           id: 'save-as',
           label: view.savingResultCopy ? $t('common.savingEllipsis') : $t('statusBar.saveAs'),
@@ -745,7 +754,9 @@
       {#if showRevealDirect}<button
           type="button"
           class="button"
-          title={$t('statusBar.action.showInFolderTitle', { name: view.selectedOutputName })}
+          title={studioManualSave
+            ? $t('studio.export.showFolder')
+            : $t('statusBar.action.showInFolderTitle', { name: view.selectedOutputName })}
           on:click={actions.revealResult}
         >
           {view.resultActions.reveal}
@@ -758,6 +769,17 @@
         >
           {view.resultActions.open}
         </button>{/if}
+    {/if}
+    {#if studioManualSave && view.selectedMedia}
+      <button
+        type="button"
+        class="button primary"
+        disabled={!view.canSaveResultAs || view.savingResultCopy}
+        title={$t('studio.export.saveTitle')}
+        on:click={() => void actions.saveResultAs()}
+      >
+        {view.savingResultCopy ? $t('common.savingEllipsis') : $t('studio.export.save')}
+      </button>
     {/if}
     {#if moreItems.length > 0}
       <MoreMenu

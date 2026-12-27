@@ -1,5 +1,7 @@
 <script lang="ts">
   import DetailsDialog from './DetailsDialog.svelte';
+  import PhotoAdjustments from './PhotoAdjustments.svelte';
+  import { type Adjustments } from './lib/photoAdjustments';
   import StatusBar from './StatusBar.svelte';
   import InlineMessage from './InlineMessage.svelte';
   import {
@@ -3925,9 +3927,18 @@
     if (job?.model_id) return modelDisplayName(snapshot, job.model_id, false, $t);
     return $t('modelExample.resultFallback');
   })();
+  // A finished picture can arrive before the history query for that job returns.
+  $: awaitingLatest = Boolean(
+    selectedImage &&
+    !choice.pinned &&
+    !liveRun &&
+    completedImageJob &&
+    snapshot.runtime.last_output_path === completedImageJob.output_path &&
+    !history?.results.some((row) => row.job_id === completedImageJob?.id),
+  );
   $: resultPreview = savingEntryForSelected
     ? savingEntryForSelected.preview_url
-    : !pairMode || !history
+    : !pairMode || !history || awaitingLatest
       ? resultPreviewForSelectedMedia(snapshot)
       : liveRun || !showingSide || showingSide.state !== 'ready'
         ? ''
@@ -3998,9 +4009,11 @@
     // chosen side, which then still reads Original.
     showingLabel: savingEntryForSelected
       ? savingShowingLabel
-      : pairMode && history
-        ? (showingSide?.label ?? '')
-        : '',
+      : awaitingLatest
+        ? $t('modelExample.resultFallback')
+        : pairMode && history
+          ? (showingSide?.label ?? '')
+          : '',
     showingWidth: savingEntryForSelected ? savingEntryForSelected.width : (showingSide?.width ?? 0),
     showingHeight: savingEntryForSelected
       ? savingEntryForSelected.height
@@ -4011,7 +4024,7 @@
     showingPreviewHeight: savingEntryForSelected
       ? savingEntryForSelected.preview_height
       : (showingSide?.previewHeight ?? 0),
-    showingRegion: showingSide?.region ?? null,
+    showingRegion: awaitingLatest ? null : (showingSide?.region ?? null),
     referenceWidth: referenceIsResult ? (againstSide?.width ?? 0) : 0,
     referenceHeight: referenceIsResult ? (againstSide?.height ?? 0) : 0,
     referencePreviewWidth: referenceIsResult ? (againstSide?.previewWidth ?? 0) : 0,
@@ -4064,6 +4077,7 @@
       : null;
   $: desiredPairKey =
     pairShown &&
+    !awaitingLatest &&
     selectedImage &&
     snapshot.runtime.worker === 'ready' &&
     (choice.showing !== ORIGINAL || choice.against !== ORIGINAL)
@@ -4208,6 +4222,18 @@
   })();
   $: selectedOutputPath = selectedOutput?.output_path ?? '';
   $: selectedOutputJobId = selectedOutput?.job_id ?? '';
+  let adjustments: Adjustments | undefined;
+  let correcting = false;
+  let adjustmentSession = 0;
+  let adjustmentTarget = '';
+  $: canAdjust = Boolean(studio && mainTab === 'preview' && !photoFocus && selectedImage && settings.task !== 'edit');
+  $: if (!canAdjust) correcting = false;
+  $: if (selectedImage?.id !== adjustmentTarget) {
+    adjustmentTarget = selectedImage?.id ?? '';
+    adjustments = undefined;
+    correcting = false;
+  }
+  $: if (correcting && canAdjust) previewPane?.setComparisonView('original');
   $: selectedOutputName = selectedOutputPath.split(/[\\/]/).pop() ?? '';
   $: trashBlockReasonFor = (result: Pick<ResultSummary, 'job_id' | 'output_path'>) =>
     resultTrashBlockReason(
@@ -5459,7 +5485,7 @@
     const syncWindowSize = (): void => {
       windowWidth = window.innerWidth;
       windowHeight = window.innerHeight;
-      const next = layoutFor(windowWidth, settings.interface_scale);
+      const next = layoutFor(windowWidth, settings.interface_scale, settings.studio_layout);
       document.documentElement.dataset.layout = next.mode;
       document.documentElement.dataset.mediaTabs = next.mediaTabs;
     };
@@ -5995,6 +6021,11 @@
       livePreviewWarning = '';
       resetProgressivePreview();
       if (isOpenPhoto) previewPane?.landInSplit();
+      if (isOpenPhoto && message.data.adjusted) {
+        adjustmentSession += 1;
+        adjustments = undefined;
+        correcting = false;
+      }
     } else if (!offScreen && (message.type === 'job_cancelled' || message.type === 'job_failed')) {
       lastCompletedMediaId = '';
       livePreviewWarning = '';
@@ -9100,7 +9131,8 @@
   });
 
   // Shared shell-layout decision for Svelte and CSS (exported via root data attributes).
-  $: layout = layoutFor(windowWidth, settings.interface_scale);
+  $: layout = layoutFor(windowWidth, settings.interface_scale, settings.studio_layout);
+  $: studio = Boolean(settings.studio_layout && !layout.compact);
   $: compactLayout = layout.compact;
   $: if (typeof document !== 'undefined') {
     document.documentElement.dataset.layout = layout.mode;
@@ -10110,6 +10142,10 @@
             : settings,
         isBatchInput,
       );
+      if (studio && task !== 'video' && adjustments && input.ui) {
+        input.ui = { ...input.ui, adjustments: { ...adjustments } };
+        input.output_format = 'png';
+      }
       if (adding) input.append = true;
       if (launchIds.length) input.launch_ids = launchIds;
       if (chosenFolder) input.ask_output_directory = chosenFolder;
@@ -12538,9 +12574,10 @@
 <div
   class="app-shell"
   class:booting
+  class:studio
   class:mac={isMac}
   inert={whatsNewOpen}
-  style={`--ui-scale:${(settings.interface_scale ?? 100) / 100}`}
+  style={`--ui-scale:${(settings.interface_scale ?? 100) / 100};--studio-width:${layout.enhanceWidth}px`}
 >
   <span
     class="visually-hidden"
@@ -12592,6 +12629,7 @@
     class:photo-focus={photoFocus}
   >
     <MediaQueue
+      horizontal={studio}
       bind:this={mediaQueue}
       skipReasons={rowSkipReasons}
       groups={compareGroups}
@@ -12800,6 +12838,8 @@
             if (target !== choice.showing) choosePair('showing', target);
           }}
           {selectedMedia}
+          adjustments={canAdjust && !resultPreview ? adjustments : undefined}
+          sourceAdjustments={canAdjust && correcting ? adjustments : undefined}
           resultPreview={shownView.resultPreview}
           referenceIsResult={shownView.referenceIsResult}
           referencePreview={shownView.referencePreview}
@@ -12910,7 +12950,21 @@
       {/if}
     </div>
 
+    {#snippet correctionPanel()}
+      {#key [selectedImage?.id, adjustmentSession]}
+        <PhotoAdjustments
+          path={selectedImage?.name ?? ''}
+          initial={adjustments}
+          disabled={workLocked}
+          canSave={Boolean(canSaveResultAs && resultPreview && !loadingTarget)}
+          onChange={(value) => (adjustments = value)}
+          onSave={(value) => api.saveAdjustedResult(selectedOutputPath, value)}
+        />
+      {/key}
+    {/snippet}
     <EnhancePanel
+      correction={canAdjust ? correctionPanel : undefined}
+      bind:correcting
       view={enhanceView}
       actions={enhanceActions}
       bind:editPrompt

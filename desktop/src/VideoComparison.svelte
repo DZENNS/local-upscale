@@ -1,7 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy, onMount } from 'svelte';
   const dispatch = createEventDispatcher<{ compatibilityneeded: void }>();
-  import { comparisonFromKey, comparisonFromPointer } from './lib/comparison';
+  import { comparisonFromKey, dividerDrag } from './lib/comparison';
   import { formatNumber, t } from './lib/i18n';
   import { toLowerCaseLocale } from './lib/i18n/format';
   import CropGuide from './CropGuide.svelte';
@@ -334,30 +334,26 @@
     setZoom(zoom * (event.deltaY < 0 ? 1.12 : 1 / 1.12), event.clientX, event.clientY);
   }
 
-  let dragBounds: { left: number; width: number } | null = null;
-
-  /** A new divider position, held on the visible part of the frame. */
-  function updateComparison(clientX: number): void {
-    const bounds = dragBounds ?? viewport.getBoundingClientRect();
-    compare = comparisonGeometry(
-      { width: canvasWidth, height: canvasHeight },
-      fitted,
-      zoom,
-      { x: panX, y: panY },
-      comparisonFromPointer(clientX, bounds.left, bounds.width),
-    ).percent;
+  function updateComparison(event: PointerEvent): void {
+    const percent = dragDivider?.(event);
+    if (percent === null || percent === undefined) return;
+    compare =
+      (Math.min(comparison.right, Math.max(comparison.left, (percent * canvasWidth) / 100)) /
+        canvasWidth) *
+      100;
   }
 
+  let dragDivider: ReturnType<typeof dividerDrag> | undefined;
+
   function pointerDown(event: PointerEvent): void {
+    if (dragDivider) return;
     if (event.button !== 0) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('button, input, select, textarea')) return;
     onCanvasPress();
     if (!single && view === 'split' && target?.closest('.compare-line')) {
-      const rect = viewport.getBoundingClientRect();
-      dragBounds = { left: rect.left, width: rect.width };
+      dragDivider = dividerDrag(event, viewport, comparison.x);
       comparing = true;
-      updateComparison(event.clientX);
       viewport.setPointerCapture?.(event.pointerId);
       event.preventDefault();
       event.stopPropagation();
@@ -376,7 +372,7 @@
 
   function pointerMove(event: PointerEvent): void {
     if (comparing) {
-      updateComparison(event.clientX);
+      updateComparison(event);
       event.preventDefault();
       return;
     }
@@ -398,10 +394,11 @@
   }
 
   function pointerUp(event: PointerEvent): void {
+    if (dragDivider?.(event) === null) return;
     panning = false;
     panMoved = false;
     comparing = false;
-    dragBounds = null;
+    dragDivider = undefined;
     if (viewport.hasPointerCapture?.(event.pointerId))
       viewport.releasePointerCapture?.(event.pointerId);
   }
@@ -938,8 +935,13 @@
     )
       return;
     const target = clampToDuration(original, (enhanced.currentTime || 0) + effectiveOriginalOffset);
-    if (Number.isFinite(target) && Math.abs(original.currentTime - target) > 0.01) {
+    if (
+      Number.isFinite(target) &&
+      Math.abs(original.currentTime - target) > (exactDirect ? 0.005 : 0.01)
+    ) {
       applyVideoSeek('original', original, target);
+    } else if (exactDirect) {
+      paintPausedPair();
     }
   }
 
@@ -1123,7 +1125,18 @@
       onWindowSeek(target, playbackRate);
       return;
     }
-    if (exactDirect) clearDirectFrames();
+    if (exactDirect) {
+      // A seek to the current frame may produce no new frame callback on one
+      // decoder. Keep that decoder's matching frame available for the other.
+      const tolerance = Math.min(0.002, 0.25 / fps);
+      for (const side of ['original', 'enhanced'] as const) {
+        directFrames[side] = directFrames[side].filter(
+          (frame) => frame.time <= target + tolerance && frame.time > target - 1 / fps + tolerance,
+        );
+      }
+      pairedTime = undefined;
+      pairWaitingSince = 0;
+    }
     const localTarget = target - localStart;
     applyVideoSeek('original', original, target + effectiveOriginalOffset);
     applyVideoSeek('enhanced', enhanced, localTarget);
@@ -1135,6 +1148,38 @@
       }
     }
     if (useCombined) paintCombined(true);
+    else if (exactDirect && !playing) paintPausedPair();
+  }
+
+  // WebKit can finish a seek without issuing another video-frame callback.
+  // Read only once both decoders have landed on the same paused position.
+  function paintPausedPair(): void {
+    if (
+      !exactDirect ||
+      directFailed ||
+      playing ||
+      !original ||
+      !enhanced ||
+      !original.paused ||
+      !enhanced.paused ||
+      original.seeking ||
+      enhanced.seeking ||
+      original.readyState < 2 ||
+      enhanced.readyState < 2 ||
+      Math.abs(original.currentTime - effectiveOriginalOffset - enhanced.currentTime) >
+        Math.min(0.005, 0.25 / fps)
+    )
+      return;
+    for (const [video, canvas] of [
+      [original, originalCanvas],
+      [enhanced, enhancedCanvas],
+    ] as const) {
+      if (!canvas || !video.videoWidth || !video.videoHeight) return;
+      if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+      if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
+      canvas.getContext('2d', { alpha: false })?.drawImage(video, 0, 0);
+    }
+    pairedTime = enhanced.currentTime;
   }
 
   function ensureSeekLanded(which: 'original' | 'enhanced'): void {
@@ -1168,6 +1213,8 @@
     }
     if (wantedPlay && !enhanced.seeking && !original?.seeking) {
       void commitPlay();
+    } else if (exactDirect) {
+      paintPausedPair();
     }
   }
 
@@ -1546,6 +1593,7 @@
     panning = false;
     panMoved = false;
     comparing = false;
+    dragDivider = undefined;
   }}
 />
 
@@ -1574,6 +1622,7 @@
     on:pointermove={pointerMove}
     on:pointerup={pointerUp}
     on:pointercancel={pointerUp}
+    on:lostpointercapture={pointerUp}
   >
     {#if useCombined && combined}
       <!-- svelte-ignore a11y_media_has_caption -->
@@ -1699,6 +1748,7 @@
             on:loadeddata={(event) => {
               if (pictureMissing($t('modelExample.original'), event)) return;
               originalLoaded = true;
+              if (exactDirect) paintPausedPair();
               if (wantedPlay && enhancedLoaded && !original?.seeking && !enhanced?.seeking) {
                 void commitPlay();
               }
@@ -1728,6 +1778,7 @@
             on:loadeddata={(event) => {
               if (pictureMissing(single ? '' : effectiveResultLabel, event)) return;
               enhancedLoaded = true;
+              if (exactDirect) paintPausedPair();
               maybeStartLoop();
             }}
             on:canplay={() => markSideLoaded('enhanced', enhanced)}

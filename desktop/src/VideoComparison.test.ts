@@ -439,9 +439,12 @@ describe('video comparison player', () => {
     await fireEvent.pointerUp(viewport, { pointerId: 1 });
     expect(divider.getAttribute('aria-valuenow')).toBe('50');
     expect(clip()).toContain('inset(0 0 0 50%)');
-    // Dragging from the notch moves the divider.
-    await fireEvent.pointerDown(notch, { button: 0, clientX: 400, clientY: 225, pointerId: 2 });
-    await fireEvent.pointerMove(viewport, { clientX: 225, clientY: 225, pointerId: 2 });
+    // Grabbing the edge keeps the divider still until that pointer moves.
+    await fireEvent.pointerDown(notch, { button: 0, clientX: 417, clientY: 225, pointerId: 2 });
+    expect(divider.style.left).toBe('400px');
+    await fireEvent.pointerMove(viewport, { clientX: 550, clientY: 225, pointerId: 4 });
+    expect(divider.style.left).toBe('400px');
+    await fireEvent.pointerMove(viewport, { clientX: 242, clientY: 225, pointerId: 2 });
     await fireEvent.pointerUp(viewport, { pointerId: 2 });
     expect(divider.getAttribute('aria-valuenow')).toBe('25');
     // Past the frame's edge the divider stops on it.
@@ -1553,6 +1556,10 @@ describe('finished video playback windows', () => {
       expect(drawImage).toHaveBeenCalledTimes(5);
       expect(drawImage.mock.calls[3][0]).toBeInstanceOf(HTMLCanvasElement);
       expect(drawImage.mock.calls[4][0]).toBeInstanceOf(HTMLCanvasElement);
+      // A paused seek can finish without a new video-frame callback.
+      for (const video of videos) video.currentTime = 1.5;
+      await fireEvent.seeked(videos[1]);
+      expect(drawImage.mock.calls.slice(-2).map(([source]) => source)).toEqual(videos);
       rendered.unmount();
     } finally {
       canvas.mockRestore();

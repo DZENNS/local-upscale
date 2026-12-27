@@ -787,6 +787,8 @@ pub struct UiSettings {
     )]
     pub accent_custom: String,
     pub interface_scale: u32,
+    #[serde(default)]
+    pub studio_layout: bool,
     #[serde(
         default = "default_interface_font",
         deserialize_with = "deserialize_interface_font"
@@ -1166,7 +1168,7 @@ fn deserialize_language<'de, D: serde::Deserializer<'de>>(
 ) -> Result<String, D::Error> {
     let value = String::deserialize(deserializer)?;
     Ok(
-        if matches!(value.as_str(), "system" | "en" | "zh-CN" | "de") {
+        if matches!(value.as_str(), "system" | "en" | "zh-CN" | "de" | "ru") {
             value
         } else {
             default_language()
@@ -1300,6 +1302,7 @@ impl Default for UiSettings {
             accent: default_accent(),
             accent_custom: default_accent_custom(),
             interface_scale: 100,
+            studio_layout: false,
             interface_font: default_interface_font(),
             folder_frames: default_folder_frames(),
             language: default_language(),

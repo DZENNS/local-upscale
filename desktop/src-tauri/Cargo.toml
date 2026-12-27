@@ -66,6 +66,7 @@ tokio = { version = "1.48.0", features = ["fs", "io-util", "sync", "time"] }
 tower-http = { version = "0.7.1", features = ["fs"] }
 unicode-normalization = "0.1"
 uuid = { version = "1.26.0", features = ["v4", "serde"] }
+image = { version = "=0.25.9", default-features = false, features = ["jpeg", "png", "webp", "tiff", "bmp"] }
 
 # Already built for other crates on these platforms: the Keychain item and the desktop
 # keyring that keep the model-approval key (checkpoint_approvals.rs), and the account's

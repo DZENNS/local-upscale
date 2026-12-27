@@ -397,6 +397,7 @@ export type PreferenceName =
   | 'stopped_job_result'
   | 'confirm_trash_output'
   | 'appearance'
+  | 'studio_layout'
   | 'interface_font'
   | 'folder_frames'
   | 'language'
@@ -940,6 +941,11 @@ export function resolveSequenceProxyUrl(source: string): string {
 }
 export const openResult = (path: string): Promise<void> => invoke('open_result', { path });
 export const revealResult = (path: string): Promise<void> => invoke('reveal_result', { path });
+export const saveAdjustedResult = (
+  path: string,
+  adjustments: import('./photoAdjustments').Adjustments,
+): Promise<{ name: string } | null> => invoke('save_adjusted_result', { path, adjustments });
+
 export const saveResultAs = (path: string): Promise<{ name: string } | null> =>
   invoke('save_result_as', { path });
 export const revealSavedCopy = (): Promise<void> => invoke('reveal_saved_copy');

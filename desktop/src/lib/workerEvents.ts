@@ -28,12 +28,17 @@ function setJobStatus(
   jobs: readonly JobRecord[],
   jobId: string,
   status: JobRecord['status'],
+  outputPath?: string,
 ): JobRecord[] | null {
   if (!jobId) return null;
   const idx = jobs.findIndex((job) => job.id === jobId);
-  if (idx < 0 || jobs[idx].status === status) return null;
+  if (
+    idx < 0 ||
+    (jobs[idx].status === status && (!outputPath || jobs[idx].output_path === outputPath))
+  )
+    return null;
   const copy = jobs.slice();
-  copy[idx] = { ...copy[idx], status };
+  copy[idx] = { ...copy[idx], status, output_path: outputPath || copy[idx].output_path };
   return copy;
 }
 
@@ -296,7 +301,9 @@ export function resultPreviewForSelectedMedia(snapshot: AppSnapshot): string {
       Boolean(snapshot.runtime.last_output_path) &&
       job.output_path === snapshot.runtime.last_output_path,
   );
-  return owner?.media_id === selected.id ? snapshot.runtime.result_preview_data_url : '';
+  return owner?.media_id === selected.id && owner.id === completed?.id
+    ? snapshot.runtime.result_preview_data_url
+    : '';
 }
 
 // The host reserves its worker using an active id for a speed probe. It is not a queued job:
@@ -441,7 +448,12 @@ export function applyWorkerEnvelope(snapshot: AppSnapshot, envelope: WorkerEnvel
         : envelope.type === 'job_failed'
           ? 'failed'
           : 'completed';
-    const updatedOffscreenJobs = setJobStatus(next.jobs, id, terminalStatus);
+    const updatedOffscreenJobs = setJobStatus(
+      next.jobs,
+      id,
+      terminalStatus,
+      String(envelope.data.output_path ?? ''),
+    );
     if (updatedOffscreenJobs) next.jobs = updatedOffscreenJobs;
     if (envelope.type === 'job_completed') {
       // The result shown after the batch belongs to last_output_path.
@@ -1185,7 +1197,12 @@ function applyJobEnvelope(snapshot: AppSnapshot, envelope: WorkerEnvelope): AppS
     case 'video_job_completed': {
       const completedId = eventJobId || snapshot.runtime.active_job_id;
       const endedSaving = removeSaving(next.runtime, completedId);
-      const updatedJobs = setJobStatus(next.jobs, completedId, 'completed');
+      const updatedJobs = setJobStatus(
+        next.jobs,
+        completedId,
+        'completed',
+        String(data.output_path ?? ''),
+      );
       if (updatedJobs) next.jobs = updatedJobs;
       next.runtime.active_job_id = '';
       next.runtime.frames_processed = 0;
@@ -1200,7 +1217,7 @@ function applyJobEnvelope(snapshot: AppSnapshot, envelope: WorkerEnvelope): AppS
       // there is no blank flash before the saved file's preview replaces it; otherwise drop
       // live thumbnails so video frames never act as a completed split result.
       next.runtime.result_preview_data_url =
-        envelope.type === 'job_completed' && !data.partial && endedSaving?.preview_url
+        envelope.type === 'job_completed' && !data.partial && !data.adjusted && endedSaving?.preview_url
           ? endedSaving.preview_url
           : '';
       next.runtime.progress = 100;

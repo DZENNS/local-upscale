@@ -92,7 +92,7 @@
     type RegionResult,
   } from './lib/compareRegions';
   import * as api from './lib/api';
-  import { comparisonFromKey, comparisonFromPointer } from './lib/comparison';
+  import { comparisonFromKey, dividerDrag } from './lib/comparison';
   import {
     boundedPreviewSize,
     canvasTileRect,
@@ -128,6 +128,9 @@
   export let tabs: Snippet | undefined = undefined;
   export let selectedMedia: MediaItem | undefined;
   /** The Showing side: a saved result's preview, '' while there is none to compare. */
+  import { adjustPreview } from './lib/photoAdjustments';
+  export let adjustments: import('./lib/photoAdjustments').Adjustments | undefined = undefined;
+  export let sourceAdjustments: import('./lib/photoAdjustments').Adjustments | undefined = undefined;
   export let resultPreview: string;
   export let comparisonError: unknown = '';
   // A saved result as the reference (against). The Original then stays under it
@@ -692,8 +695,13 @@
     scheduleViewportReset();
   }
   let minZoom = 1;
-  let maxZoom = 8;
-  let actualPixelZoom = 1;
+  let sourceMaxZoom = 8;
+  let sourcePixelZoom = 1;
+  $: resultPixels = shownView === 'enhanced' && showingWidth > 0 && showingHeight > 0;
+  $: actualPixelZoom = resultPixels
+    ? Math.min(64, Math.max(showingWidth / stageWidth, showingHeight / stageHeight))
+    : sourcePixelZoom;
+  $: maxZoom = Math.max(sourceMaxZoom, actualPixelZoom, zoom);
   let viewedMediaId = '';
   let laidOutSourcePreview = '';
   let previewRetryMediaId = '';
@@ -2286,7 +2294,10 @@
     setZoom(zoom * (event.deltaY < 0 ? 1.12 : 1 / 1.12), event.clientX, event.clientY);
   }
 
+  let dragDivider: ReturnType<typeof dividerDrag> | undefined;
+
   function pointerDown(event: PointerEvent): void {
+    if (!canvasWell || dragDivider) return;
     if (videoComparison && !patchBar) return;
     const target = event.target instanceof Element ? event.target : null;
     if (paintsHere) {
@@ -2309,7 +2320,7 @@
       draggingComparison = true;
       dragging = false;
       dismissHoldMHint();
-      updateComparisonFromPointer(event.clientX);
+      dragDivider = dividerDrag(event, canvasWell, comparison.x);
       (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
       event.preventDefault();
       return;
@@ -2368,22 +2379,24 @@
   }
 
   function comparisonPointerDown(event: PointerEvent): void {
-    if (event.button !== 0 || !splitActive) return;
+    if (!canvasWell || event.button !== 0 || !splitActive || dragDivider) return;
     draggingComparison = true;
     dragging = false;
     dismissHoldMHint();
-    updateComparisonFromPointer(event.clientX);
+    dragDivider = dividerDrag(event, canvasWell, comparison.x);
     (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
     event.preventDefault();
   }
 
   function comparisonPointerMove(event: PointerEvent): void {
     if (!draggingComparison) return;
-    updateComparisonFromPointer(event.clientX);
+    updateComparisonFromPointer(event);
     event.preventDefault();
   }
 
   function comparisonPointerUp(event: PointerEvent): void {
+    if (dragDivider?.(event) === null) return;
+    dragDivider = undefined;
     draggingComparison = false;
     const target = event.currentTarget as HTMLElement;
     if (target.hasPointerCapture?.(event.pointerId)) {
@@ -2400,7 +2413,7 @@
       }
     }
     if (draggingComparison) {
-      updateComparisonFromPointer(event.clientX);
+      updateComparisonFromPointer(event);
       return;
     }
     // A press that has gone beyond the slop is a drag, also when it comes back to where it began.
@@ -2425,31 +2438,25 @@
   }
 
   function pointerUp(event?: PointerEvent): void {
+    if (event && dragDivider?.(event) === null) return;
     if (event) placeByClick(event);
     else clickStart = null;
     if (maskPaint?.stroking()) maskPaint.end();
     dragging = false;
+    dragDivider = undefined;
     draggingComparison = false;
     if (event && (event.currentTarget as HTMLElement).hasPointerCapture?.(event.pointerId)) {
       (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
     }
   }
 
-  /** A new divider position, held on the visible part of the image. */
-  function placedComparison(percent: number): number {
-    return comparisonGeometry(
-      { width: canvasWidth, height: canvasHeight },
-      { width: stageWidth, height: stageHeight },
-      zoom,
-      { x: panX, y: panY },
-      percent,
-    ).percent;
-  }
-
-  function updateComparisonFromPointer(clientX: number): void {
-    if (!canvasWell) return;
-    const rectangle = canvasWell.getBoundingClientRect();
-    compare = placedComparison(comparisonFromPointer(clientX, rectangle.left, rectangle.width));
+  function updateComparisonFromPointer(event: PointerEvent): void {
+    const percent = dragDivider?.(event);
+    if (percent === null || percent === undefined) return;
+    compare =
+      (Math.min(comparison.right, Math.max(comparison.left, (percent * canvasWidth) / 100)) /
+        canvasWidth) *
+      100;
   }
 
   function compareKeyDown(event: KeyboardEvent): void {
@@ -2910,8 +2917,8 @@
     stageHeight = fitted.height;
     const limits = zoomLimits({ width: sourceWidth, height: sourceHeight }, fitted);
     minZoom = limits.min;
-    maxZoom = limits.max;
-    actualPixelZoom = Math.max(limits.min, Math.min(limits.max, limits.actual));
+    sourceMaxZoom = limits.max;
+    sourcePixelZoom = Math.max(limits.min, Math.min(limits.max, limits.actual));
     if (reset) zoom = 1;
     zoom = Math.max(limits.min, Math.min(limits.max, zoom));
     const bounded = clampPatchPan({ x: panX, y: panY }, currentPanBounds());
@@ -3047,6 +3054,7 @@
         {minZoom}
         {maxZoom}
         {actualPixelZoom}
+        {resultPixels}
         onZoomOut={() => setZoom(zoom / 1.25)}
         onZoomIn={() => setZoom(zoom * 1.25)}
         onFit={fitView}
@@ -3184,6 +3192,9 @@
                 height: fmtInt(selectedMedia.height),
               })
             : `${selectedMedia.width} × ${selectedMedia.height}`}
+          {#if selectedMedia.kind !== 'video' && resultPreview && showingWidth && showingHeight}
+            <span> → {showingWidth} × {showingHeight}</span>
+          {/if}
         </span>{:else if selectedMedia.kind === 'video'}<span
           class="header-size"
           data-tauri-drag-region
@@ -3265,6 +3276,7 @@
     on:pointermove={pointerMove}
     on:pointerup={pointerUp}
     on:pointercancel={pointerUp}
+    on:lostpointercapture={pointerUp}
   >
     {#if selectedMedia}
       {#if comparisonError}<InlineMessage
@@ -3354,6 +3366,7 @@
           view={shownView}
           peeking={holdingOriginal && !painting}
           {resultClip}
+          {adjustments}
           showing={showingSide}
           reference={referenceSide}
           showingAlt={referenceIsResult || showingLabel
@@ -3370,6 +3383,7 @@
         >
           <img
             bind:this={sourceImg}
+            use:adjustPreview={sourceAdjustments ?? (!resultPreview && !holdingOriginal ? adjustments : undefined)}
             class="source-image"
             class:waiting-frame={waitingForVideoFrame}
             class:contained={Boolean(activeSingleFrame)}
@@ -3428,6 +3442,7 @@
                   width: selectedMedia.width,
                   height: selectedMedia.height,
                 })}
+                use:adjustPreview={sourceAdjustments ?? (!resultPreview && !holdingOriginal ? adjustments : undefined)}
                 src={currentOriginalRegion.data_url}
                 alt=""
                 decoding="async"
@@ -3633,6 +3648,7 @@
               {minZoom}
               {maxZoom}
               {actualPixelZoom}
+              {resultPixels}
               onZoomOut={() => setZoom(zoom / 1.25)}
               onZoomIn={() => setZoom(zoom * 1.25)}
               onFit={fitView}
@@ -3673,6 +3689,7 @@
             {minZoom}
             {maxZoom}
             {actualPixelZoom}
+            {resultPixels}
             onZoomOut={() => setZoom(zoom / 1.25)}
             onZoomIn={() => setZoom(zoom * 1.25)}
             onFit={fitView}

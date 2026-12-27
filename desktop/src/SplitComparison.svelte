@@ -13,6 +13,7 @@
   import { clipUnderCrop, cropStyle, regionHasAlpha } from './lib/compareRegions';
   import { formatNumber, t, type Translator } from './lib/i18n';
   import type { ComparisonSide } from './lib/results';
+  import { adjustPreview, type Adjustments } from './lib/photoAdjustments';
   import CornerLabels from './CornerLabels.svelte';
   import SplitHandle from './SplitHandle.svelte';
 
@@ -23,6 +24,7 @@
   export let peeking: boolean;
   /** Percent of the Showing layer hidden from the left. */
   export let resultClip: number;
+  export let adjustments: Adjustments | undefined = undefined;
   export let showing: ComparisonSide;
   /** A saved result under the divider; undefined when the reference is the Original. */
   export let reference: ComparisonSide | undefined = undefined;
@@ -120,6 +122,7 @@
   {/if}
   {#if showing.src}
     <img
+      use:adjustPreview={adjustments}
       class="result-image"
       style={showingImageClip}
       src={showing.src}
@@ -135,6 +138,7 @@
             width: showing.width,
             height: showing.height,
           })}
+          use:adjustPreview={adjustments}
           src={showing.region.data_url}
           alt=""
           decoding="async"

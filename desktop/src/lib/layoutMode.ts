@@ -52,7 +52,11 @@ function clamp(min: number, value: number, max: number): number {
  * scaled by `max(1, scale / 125)` so 150% text widens text-holding columns while 100-125%
  * stays exact 276 / 340 px from 1280 px up.
  */
-export function layoutFor(width: number, scale: InterfaceScale = 100): LayoutDecision {
+export function layoutFor(
+  width: number,
+  scale: InterfaceScale = 100,
+  studio = false,
+): LayoutDecision {
   const safeWidth = Number.isFinite(width) && width > 0 ? width : 1440;
   const colScale = Math.max(1, scale / 125);
   const mediaWidth = clamp(MEDIA_MIN_WIDTH, safeWidth * MEDIA_VW, MEDIA_MAX_WIDTH) * colScale;
@@ -70,6 +74,20 @@ export function layoutFor(width: number, scale: InterfaceScale = 100): LayoutDec
       viewerWidth,
       mediaTabs: 'stacked',
       compareMediaToggle,
+    };
+  }
+
+  // Studio docks the queue below the image, freeing its width for the viewer.
+  if (studio) {
+    const inspector = Math.max(enhanceWidth, 310 * scale / 100);
+    return {
+      mode: 'wide',
+      compact: false,
+      mediaWidth: safeWidth - inspector,
+      enhanceWidth: inspector,
+      viewerWidth: safeWidth - inspector,
+      mediaTabs: 'inline',
+      compareMediaToggle: true,
     };
   }
 

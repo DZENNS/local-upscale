@@ -2868,16 +2868,16 @@ select:focus-visible {
     inset 0 0 0 1px var(--tile-inset),
     0 0 8px var(--tile-glow);
 }
-/* Canvas coordinates: 28 px hit strip along the full line height, with a 2 px visual rule. */
+/* Canvas coordinates: 44 px hit strip along the full line height, with a 2 px visual rule. */
 .compare-line {
   position: absolute;
   z-index: 4;
-  width: 28px;
+  width: 44px;
   transform: translateX(-50%);
   background: transparent;
   pointer-events: auto;
   cursor: col-resize;
-  touch-action: pan-y;
+  touch-action: none;
   outline: none;
 }
 .compare-line-rule {
@@ -2900,6 +2900,11 @@ select:focus-visible {
 .compare-line.held .compare-handle {
   pointer-events: none;
 }
+.compare-line:hover .compare-handle,
+.compare-line:active .compare-handle {
+  background: var(--accent);
+  color: var(--on-accent);
+}
 .compare-line:focus-visible .compare-handle {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
@@ -2912,13 +2917,14 @@ select:focus-visible {
   transform: translate(-50%, -50%);
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--compare-handle-border);
+  width: 40px;
+  height: 40px;
+  border: 1px solid #fff9;
   border-radius: 50%;
-  background: var(--compare-handle-bg);
-  box-shadow: 0 0 0 1px var(--shadow-hairline);
-  font-size: var(--text-xl);
+  background: #14171dee;
+  color: #fff;
+  box-shadow: 0 2px 8px #0005;
+  font-size: 22px;
   pointer-events: auto;
   cursor: col-resize;
 }
@@ -9024,7 +9030,25 @@ label.setting-label {
   -webkit-user-select: none;
 }
 .comparison-view-pill button {
-  min-height: 24px;
+  min-height: 30px;
+  padding-inline: var(--space-5);
+  white-space: nowrap;
+}
+.comparison-view-pill button.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+:lang(ru) .panel-row .seg-inline:not(.size-switch) button {
+  padding-inline: var(--space-2);
+}
+:lang(ru) .task-switch,
+:lang(ru) .preset-switch {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:lang(ru) .panel-row .task-switch button {
+  white-space: normal;
+  line-height: 1.15;
 }
 .canvas-well:has(.video-hud) .comparison-view-pill {
   bottom: var(--video-hud-room, calc(max(14px, var(--notice-room, 0px)) + 44px));

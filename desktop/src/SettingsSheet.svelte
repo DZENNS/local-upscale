@@ -900,6 +900,26 @@
         {/if}
       {:else if section === 'appearance'}
         <h3 class="settings-section-heading">{$t('settings.section.appearance')}</h3>
+        <div class="setting-row">
+          <div>
+            <label class="setting-label" for="settings-layout">
+              {$t('settings.appearance.layout.label')}
+            </label>
+            <p class="setting-desc" id="settings-layout-desc">
+              {$t('settings.appearance.layout.desc')}
+            </p>
+          </div>
+          <select
+            id="settings-layout"
+            aria-describedby="settings-layout-desc"
+            value={settings.studio_layout ? 'studio' : 'classic'}
+            on:change={(event) =>
+              savePreference('studio_layout', event.currentTarget.value === 'studio')}
+          >
+            <option value="classic">{$t('settings.appearance.layout.classic')}</option>
+            <option value="studio">{$t('settings.appearance.layout.studio')}</option>
+          </select>
+        </div>
         <div class="setting-block settings-block">
           <span class="setting-label" id="settings-theme-heading">
             {$t('settings.appearance.theme.label')}

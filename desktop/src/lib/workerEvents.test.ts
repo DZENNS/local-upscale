@@ -2436,6 +2436,7 @@ describe('F2 fast-job saving & silent idle reducer (F-2, F-4a)', () => {
     expect(done.runtime.active_job_id).toBe('');
     expect(done.runtime.status_title).toBe('Complete');
     expect(done.jobs[0].status).toBe('completed');
+    expect(done.jobs[0].output_path).toBe('/out/fast.png');
     // Original snapshot array was not mutated.
     expect(runningState.jobs[0].status).toBe('running');
   });

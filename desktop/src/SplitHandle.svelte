@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Shared split-comparison divider: 28 px interactive hit strip over the full line height,
+   * Shared split-comparison divider: 44 px interactive hit strip over the full line height,
    * drawing a 2 px centred hairline rule and a round handle.
    */
   export let x: number;
@@ -52,6 +52,7 @@
   on:pointermove={handlePointerMove}
   on:pointerup={handlePointerUp}
   on:pointercancel={handlePointerUp}
+  on:lostpointercapture={handlePointerUp}
   on:keydown={onKeyDown}
 >
   <i class="compare-line-rule" aria-hidden="true"></i>

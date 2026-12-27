@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe('first-launch system language detection', () => {
-  const allShipped: ReadonlySet<ShippedLocale> = new Set(['en', 'zh-CN', 'de']);
+  const allShipped: ReadonlySet<ShippedLocale> = new Set(['en', 'zh-CN', 'de', 'ru']);
 
   it('matches exact and regional tags in preference order when catalogs are available', () => {
     expect(detectSystemLocale(['zh-CN'], allShipped)).toBe('zh-CN');
@@ -61,6 +61,8 @@ describe('first-launch system language detection', () => {
 
   it('matches complete catalogs for System default and falls back to English when a catalog is unavailable', () => {
     expect(detectSystemLocale(['de-DE'])).toBe('de');
+    expect(detectSystemLocale(['ru-RU', 'en'])).toBe('ru');
+    expect(detectSystemLocale(['ru', 'de'], new Set(['en', 'de']))).toBe('de');
     expect(detectSystemLocale(['zh-CN'])).toBe('zh-CN');
     expect(detectSystemLocale(['zh-CN'], new Set(['en', 'de']))).toBe('en');
     const originalLanguages = Object.getOwnPropertyDescriptor(Navigator.prototype, 'languages');
@@ -128,16 +130,31 @@ describe('catalog coverage gating (80% threshold)', () => {
     expect(visible.map((o) => o.id)).toEqual(['en', 'de']);
   });
 
-  it('lists all complete bundled catalogs (en, zh-CN, de) and lists all when includeIncomplete is set', () => {
+  it('lists all complete bundled catalogs (en, zh-CN, de, ru) and lists all when includeIncomplete is set', () => {
     expect(catalogCoverage('en')).toBe(1);
     expect(catalogCoverage('de')).toBe(1);
+    expect(catalogCoverage('ru')).toBe(1);
     expect(catalogCoverage('zh-CN')).toBeGreaterThanOrEqual(MIN_LOCALE_COVERAGE);
-    expect(selectableLocales().map((o) => o.id)).toEqual(['en', 'de', 'zh-CN']);
+    expect(selectableLocales().map((o) => o.id)).toEqual(['en', 'de', 'ru', 'zh-CN']);
     expect(selectableLocales({ includeIncomplete: true }).map((o) => o.id)).toEqual([
       'en',
       'de',
+      'ru',
       'zh-CN',
     ]);
+  });
+
+  it('uses Russian forms for the file count', () => {
+    for (const [count, expected] of [
+      [1, '1 файл'],
+      [2, '2 файла'],
+      [11, '11 файлов'],
+      [21, '21 файл'],
+    ] as const) {
+      expect(translate('modelLibrary.filesCount', { count, formatted: count }, 'ru')).toBe(
+        expected,
+      );
+    }
   });
 
   it('marks de and zh-CN as machineTranslated while keeping nativeName clean and formatting option labels', () => {

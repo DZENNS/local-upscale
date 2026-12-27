@@ -816,7 +816,7 @@ export interface RecipeStage {
 
 export type OutputLocation = 'folder' | 'beside' | 'ask';
 
-export type LanguageSetting = 'system' | 'en' | 'zh-CN' | 'de';
+export type LanguageSetting = 'system' | 'en' | 'zh-CN' | 'de' | 'ru';
 
 export interface UiSettings {
   appearance: 'dark' | 'black' | 'light' | 'system' | 'christmas';
@@ -824,6 +824,7 @@ export interface UiSettings {
   contrast?: 'system' | 'standard' | 'high';
   viewer_background?: 'checker' | 'black' | 'grey' | 'white';
   /** Interface typeface choice: IBM Plex Sans, Atkinson Hyperlegible, or Lexend (Labs). */
+  studio_layout?: boolean;
   interface_font?: 'plex' | 'legible' | 'lexend';
   /** How folders of >= 8 consecutive numbered frames are imported (C17). */
   folder_frames?: 'ask' | 'sequence' | 'photos';
@@ -1875,6 +1876,7 @@ export interface SkippedStep {
 
 /** The plan card's labels when a job was queued; host-only, never sent to the worker. */
 export interface ResultUi {
+  adjustments?: import('./photoAdjustments').Adjustments;
   quality: string;
   content: string;
   recipe_name: string;

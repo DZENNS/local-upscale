@@ -3250,6 +3250,7 @@ fn keep_update_switches(current: &UiSettings, incoming: &mut UiSettings) {
     incoming.accent = current.accent.clone();
     incoming.accent_custom = current.accent_custom.clone();
     incoming.interface_scale = current.interface_scale;
+    incoming.studio_layout = current.studio_layout;
     incoming.interface_font = current.interface_font.clone();
     incoming.folder_frames = current.folder_frames.clone();
     incoming.language = current.language.clone();
@@ -3531,6 +3532,11 @@ pub(crate) fn apply_preference(state: &AppState, name: &str, value: &Value) -> A
                     .ok_or_else(|| AppError::Validation("unknown appearance".into()))?;
                 settings.appearance = appearance.into();
             }
+            "studio_layout" => {
+                settings.studio_layout = value.as_bool().ok_or_else(|| {
+                    AppError::Validation("studio layout must be a boolean".into())
+                })?;
+            }
             "interface_font" => {
                 let font = value
                     .as_str()
@@ -3548,7 +3554,7 @@ pub(crate) fn apply_preference(state: &AppState, name: &str, value: &Value) -> A
             "language" => {
                 let language = value
                     .as_str()
-                    .filter(|s| matches!(*s, "system" | "en" | "zh-CN" | "de"))
+                    .filter(|s| matches!(*s, "system" | "en" | "zh-CN" | "de" | "ru"))
                     .ok_or_else(|| AppError::Validation("unknown language".into()))?;
                 settings.language = language.into();
             }
@@ -9803,6 +9809,32 @@ fn save_as_start_folder(last_copy: Option<&Path>, result: &Path) -> Option<PathB
 }
 
 #[tauri::command]
+pub(crate) async fn save_adjusted_result(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    path: String,
+    adjustments: crate::photo_adjustment::Adjustments,
+) -> AppResult<Option<SavedCopy>> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(_dialog_guard) = state.try_acquire_file_dialog() else { return Ok(None); };
+    let source = authorize_result_for_copy(&state, &path)?;
+    let stem = source.file_stem().and_then(|v| v.to_str()).unwrap_or("LocalSR");
+    let dialog = app.dialog().file()
+        .set_title(state.native_strings_snapshot().get("native.dialog.saveCopyTitle", "Save a copy"))
+        .set_file_name(format!("{stem}_adjusted.png"))
+        .add_filter("PNG", &["png"]);
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_save_file())
+        .await.map_err(|e| AppError::Config(e.to_string()))?;
+    let Some(picked) = picked else { return Ok(None); };
+    let destination = picked.into_path().map_err(|e| AppError::Validation(e.to_string()))?;
+    let destination = ensure_result_extension(destination, Path::new("copy.png"));
+    let name = destination.file_name().ok_or_else(|| AppError::Validation("Choose a file name".into()))?.to_string_lossy().to_string();
+    tauri::async_runtime::spawn_blocking(move || crate::photo_adjustment::export(&source, &destination, adjustments))
+        .await.map_err(|e| AppError::Config(e.to_string()))??;
+    Ok(Some(SavedCopy { name }))
+}
+
+#[tauri::command]
 pub async fn save_result_as(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
@@ -11505,7 +11537,8 @@ pub fn open_source_page() -> AppResult<()> {
     )
 }
 
-pub(crate) const RELEASE_NOTES_URL: &str = "https://localsr.com/release-notes/#release-v0.8.0-beta";
+pub(crate) const RELEASE_NOTES_URL: &str =
+    "https://localsr.com/release-notes/#release-v0.8.0-beta";
 
 #[tauri::command]
 pub fn open_release_notes_page() -> AppResult<()> {
@@ -12222,7 +12255,7 @@ fn validate_settings(settings: &UiSettings) -> AppResult<()> {
     ) {
         return Err(AppError::Validation("unknown folder frames setting".into()));
     }
-    if !matches!(settings.language.as_str(), "system" | "en" | "zh-CN" | "de") {
+    if !matches!(settings.language.as_str(), "system" | "en" | "zh-CN" | "de" | "ru") {
         return Err(AppError::Validation("unknown language".into()));
     }
     if !settings.task.is_empty()

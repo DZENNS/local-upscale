@@ -1,6 +1,7 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import './styles.css';
+import './studio.css';
 import { captureFrontendErrors } from './lib/frontendErrors';
 import { devdiagRecord } from './lib/devdiagGate';
 import { playbackCodecs } from './lib/playback-codecs';

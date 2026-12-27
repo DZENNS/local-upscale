@@ -1593,12 +1593,14 @@ describe('SettingsSheet', () => {
       'System default',
       'English',
       'Deutsch (maschinell übersetzt)',
+      'Русский',
       '简体中文（机器翻译）',
     ]);
     expect([...select.options].map((option) => option.value)).toEqual([
       'system',
       'en',
       'de',
+      'ru',
       'zh-CN',
     ]);
     expect(select.value).toBe('system');
@@ -1628,6 +1630,7 @@ describe('SettingsSheet', () => {
       'System default',
       'English',
       'Deutsch (maschinell übersetzt)',
+      'Русский',
       '简体中文（机器翻译）',
       'Pseudo [Þšëüðö]',
     ]);
@@ -1635,6 +1638,7 @@ describe('SettingsSheet', () => {
       'system',
       'en',
       'de',
+      'ru',
       'zh-CN',
       'pseudo',
     ]);
@@ -1662,6 +1666,7 @@ describe('SettingsSheet', () => {
         'System default',
         'English',
         'Deutsch (maschinell übersetzt)',
+        'Русский',
         '简体中文（机器翻译）',
       ]);
       expect(document.getElementById('settings-language-machine-note')).toBeNull();
@@ -1681,6 +1686,7 @@ describe('SettingsSheet', () => {
         'Systemstandard',
         'English',
         'Deutsch (maschinell übersetzt)',
+        'Русский',
         '简体中文（机器翻译）',
       ]);
 
@@ -1695,6 +1701,7 @@ describe('SettingsSheet', () => {
         '系统默认',
         'English',
         'Deutsch (maschinell übersetzt)',
+        'Русский',
         '简体中文（机器翻译）',
       ]);
       view.unmount();

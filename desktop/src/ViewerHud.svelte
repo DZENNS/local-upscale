@@ -18,6 +18,7 @@
   export let minZoom: number;
   export let maxZoom: number;
   export let showMaxTitle = true;
+  export let resultPixels = false;
   export let actualPixelZoom: number | undefined = undefined;
   export let onZoomOut: () => void;
   export let onZoomIn: () => void;
@@ -50,7 +51,7 @@
       <button
         type="button"
         class:active={isActual}
-        title={$t('viewer.hud.actualPixelsTitle')}
+        title={$t(resultPixels ? 'viewer.hud.resultPixelsTitle' : 'viewer.hud.actualPixelsTitle')}
         on:click={onActualSize}
       >
         1:1
@@ -83,7 +84,7 @@
       <button
         type="button"
         class:active={isActual}
-        title={$t('viewer.hud.actualPixelsTitle')}
+        title={$t(resultPixels ? 'viewer.hud.resultPixelsTitle' : 'viewer.hud.actualPixelsTitle')}
         on:click={onActualSize}
       >
         1:1
@@ -149,7 +150,7 @@
           <button
             type="button"
             class:active={isActual}
-            title={$t('viewer.hud.actualPixelsTitle')}
+            title={$t(resultPixels ? 'viewer.hud.resultPixelsTitle' : 'viewer.hud.actualPixelsTitle')}
             on:click={onActualSize}
           >
             1:1

@@ -88,6 +88,8 @@ pub struct SkippedStep {
 /// request, so the protocol and the timing profile stay as they were.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct ResultUi {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adjustments: Option<crate::photo_adjustment::Adjustments>,
     #[serde(default)]
     pub quality: String,
     #[serde(default)]

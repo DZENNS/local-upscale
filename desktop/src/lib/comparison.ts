@@ -6,6 +6,17 @@ export function comparisonFromPointer(clientX: number, left: number, width: numb
   return clampComparison(((clientX - left) / Math.max(1, width)) * 100);
 }
 
+/** Keep the point grabbed on the handle under the pointer, even after a resize. */
+export function dividerDrag(event: PointerEvent, viewport: HTMLElement, dividerX: number) {
+  const pointerId = event.pointerId;
+  const offset = event.clientX - viewport.getBoundingClientRect().left - dividerX;
+  return (move: PointerEvent): number | null => {
+    if (move.pointerId !== pointerId) return null;
+    const { left, width } = viewport.getBoundingClientRect();
+    return comparisonFromPointer(move.clientX - offset, left, width);
+  };
+}
+
 export function comparisonFromKey(current: number, key: string, shift = false): number | null {
   const arrowStep = shift ? 10 : 1;
   const steps: Record<string, number> = {

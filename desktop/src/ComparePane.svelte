@@ -31,7 +31,7 @@
   import FileName from './FileName.svelte';
   import HelpTip from './HelpTip.svelte';
   import UnfinishedTiles from './UnfinishedTiles.svelte';
-  import { comparisonFromKey, comparisonFromPointer } from './lib/comparison';
+  import { comparisonFromKey, dividerDrag } from './lib/comparison';
   import { formatNumber, t, type Translator } from './lib/i18n';
   import { isShortcutBlockedTarget, radioGroupKeydown } from './lib/keyboard';
   import {
@@ -1322,31 +1322,26 @@
     );
   }
 
-  let lineDragBounds: { left: number; width: number } | null = null;
-
-  function placeLine(clientX: number): void {
-    if (!well) return;
-    const rect = lineDragBounds ?? well.getBoundingClientRect();
-    compare = comparisonGeometry(
-      { width: canvasWidth, height: canvasHeight },
-      fitted,
-      zoom,
-      { x: panX, y: panY },
-      comparisonFromPointer(clientX, rect.left, rect.width),
-    ).percent;
+  function placeLine(event: PointerEvent): void {
+    const percent = dragDivider?.(event);
+    if (percent === null || percent === undefined) return;
+    compare =
+      (Math.min(geometry.right, Math.max(geometry.left, (percent * canvasWidth) / 100)) /
+        canvasWidth) *
+      100;
   }
 
+  let dragDivider: ReturnType<typeof dividerDrag> | undefined;
+
   function pointerDown(event: PointerEvent): void {
+    if (dragDivider) return;
     if (event.button !== 0) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest('button')) return;
     if (shownLayout === 'slider' && target?.closest('.compare-line')) {
-      if (well) {
-        const rect = well.getBoundingClientRect();
-        lineDragBounds = { left: rect.left, width: rect.width };
-      }
+      if (!well) return;
+      dragDivider = dividerDrag(event, well, geometry.x);
       draggingLine = true;
-      placeLine(event.clientX);
       (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
       event.preventDefault();
       return;
@@ -1362,7 +1357,7 @@
 
   function pointerMove(event: PointerEvent): void {
     if (draggingLine) {
-      placeLine(event.clientX);
+      placeLine(event);
       return;
     }
     if (!dragging) return;
@@ -1374,10 +1369,11 @@
     panY = next.y;
   }
 
-  function pointerUp(): void {
+  function pointerUp(event?: PointerEvent): void {
+    if (event && dragDivider?.(event) === null) return;
     dragging = false;
     draggingLine = false;
-    lineDragBounds = null;
+    dragDivider = undefined;
   }
 
   function lineKey(event: KeyboardEvent): void {
@@ -1760,6 +1756,7 @@
       on:pointermove={pointerMove}
       on:pointerup={pointerUp}
       on:pointercancel={pointerUp}
+      on:lostpointercapture={pointerUp}
     >
       {#if videos && items.length >= 2}
         <!-- svelte-ignore a11y_media_has_caption -->

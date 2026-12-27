@@ -169,6 +169,8 @@
   } from './lib/ownSettings';
   import { WORKFLOWS as workflows, workflowMatches, workflowPlan } from './lib/workflows';
 
+  export let correction: import('svelte').Snippet | undefined = undefined;
+  export let correcting = false;
   export let view: EnhancePanelView;
   export let actions: EnhancePanelActions;
   export let editPrompt: string;
@@ -1624,6 +1626,7 @@
 
 <aside
   class="enhance-pane pane"
+  class:correcting={correction && correcting}
   role="region"
   aria-label={$t('shell.enhance.paneAria')}
   class:compact-hidden={page !== 'enhance'}
@@ -1677,6 +1680,31 @@
       {/if}
     </div>
   </div>
+  {#if correction}
+    <div class="studio-panel-switch seg-inline">
+      <button
+        type="button"
+        class:active={!correcting}
+        aria-pressed={!correcting}
+        on:click={() => (correcting = false)}
+      >
+        {$t('shell.enhance.heading')}
+      </button>
+      <button
+        type="button"
+        class:active={correcting}
+        aria-pressed={correcting}
+        on:click={() => (correcting = true)}
+      >
+        {$t('adjust.title')}
+      </button>
+    </div>
+  {/if}
+  {#if correction}
+    <div class="studio-correction" hidden={!correcting}>
+      {@render correction()}
+    </div>
+  {/if}
   <!-- Locked: the header says so once, and the dimmed controls show the rest. Screen readers
        hear the explanation when the lock starts, and it describes the settings region. -->
   {#if settingsLocked}<span id="settings-lock-reason" class="visually-hidden" role="status">

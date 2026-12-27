@@ -2313,6 +2313,28 @@ fn handle_worker_envelope(
         }
         _ => envelope,
     };
+    let mut envelope = envelope;
+    if envelope.message_type == "job_completed" && !envelope.data["partial"].as_bool().unwrap_or(false)
+        && rejection(state, &envelope).is_ok_and(|r| r.is_none())
+    {
+        let adjustments = state.database.lock().ok()
+            .and_then(|db| db.job_ui(&job_id).ok().flatten())
+            .and_then(|ui| ui.adjustments);
+        if let Some(adjustments) = adjustments {
+            let path = string(&envelope.data, "output_path");
+            let hash = string(&envelope.data, "output_sha256");
+            match crate::photo_adjustment::finish(Path::new(&path), adjustments, &hash) {
+                Ok(hash) => {
+                    envelope.data["output_sha256"] = json!(hash);
+                    envelope.data["adjusted"] = json!(true);
+                }
+                Err(error) => {
+                    envelope.message_type = "job_failed".into();
+                    envelope.data = json!({"job_id": job_id, "error_message": error.to_string()});
+                }
+            }
+        }
+    }
     let result = accept_envelope(state, &envelope);
     if matches!(result, Ok(false)) {
         return;
@@ -2334,7 +2356,6 @@ fn handle_worker_envelope(
     stop_if_disk_full(state, &envelope);
     // The window learns with the start whether this job's finished part can be kept;
     // the host decided that when it sent the job.
-    let mut envelope = envelope;
     if envelope.message_type == "job_started" {
         let keep = state
             .runtime
@@ -3112,6 +3133,7 @@ fn end_saving(state: &AppState, envelope: &WorkerEnvelope) -> AppResult<()> {
         }
         let url = runtime.saving.remove(at).preview_url;
         let shown = kind == "job_completed"
+            && data["adjusted"] != true
             && !data
                 .get("partial")
                 .and_then(Value::as_bool)

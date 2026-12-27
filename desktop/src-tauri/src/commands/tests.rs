@@ -909,6 +909,7 @@ fn set_preference_round_trips_all_keys_rejects_bad_input_and_rolls_back_on_error
         ("accent", serde_json::json!("custom")),
         ("accent_custom", serde_json::json!("#F37513")),
         ("interface_scale", serde_json::json!(125)),
+        ("studio_layout", serde_json::json!(true)),
         ("language", serde_json::json!("zh-CN")),
     ] {
         apply_preference(&state, name, &value).unwrap();
@@ -933,6 +934,7 @@ fn set_preference_round_trips_all_keys_rejects_bad_input_and_rolls_back_on_error
     assert_eq!(saved.accent, "custom");
     assert_eq!(saved.accent_custom, "#f37513");
     assert_eq!(saved.interface_scale, 125);
+    assert!(saved.studio_layout);
     assert_eq!(saved.language, "zh-CN");
 
     apply_preference(&state, "stopped_job_result", &serde_json::json!("discard")).unwrap();

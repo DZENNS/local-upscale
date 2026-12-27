@@ -66,6 +66,7 @@ mod patch_preview;
 mod paths;
 #[cfg(test)]
 mod perf_bench;
+mod photo_adjustment;
 mod photo_plan;
 mod pipe_lines;
 mod plugin_token;
@@ -739,6 +740,7 @@ fn build_application(
                 commands::open_leaderboard_page,
                 commands::benchmark_leaderboard_configured,
                 commands::reveal_result,
+                commands::save_adjusted_result,
                 commands::save_result_as,
                 commands::reveal_saved_copy,
                 commands::use_result_as_input,

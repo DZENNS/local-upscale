@@ -73,6 +73,7 @@
     previewJobIds?: ReadonlySet<string>;
     /** The jobs of the batch the engine was sent; they cannot be removed from under it. */
     engineJobIds?: string[];
+    horizontal?: boolean;
     compactHidden?: boolean;
     scopeWarning: boolean;
     scopeHint: string;
@@ -133,6 +134,7 @@
     savingJobIds = undefined,
     previewJobIds = undefined,
     engineJobIds = [],
+    horizontal = false,
     compactHidden = false,
     scopeWarning,
     scopeHint,
@@ -343,9 +345,10 @@
     let chosen: { mediaId: string; edge: 'before' | 'after' } | null = null;
     const firstRect = waitingEls[0].getBoundingClientRect();
     const lastRect = waitingEls[waitingEls.length - 1].getBoundingClientRect();
-    if (event.clientY <= firstRect.top) {
+    const coordinate = horizontal ? event.clientX : event.clientY;
+    if (coordinate <= (horizontal ? firstRect.left : firstRect.top)) {
       chosen = { mediaId: waitingEls[0].dataset.mediaId ?? '', edge: 'before' };
-    } else if (event.clientY >= lastRect.bottom) {
+    } else if (coordinate >= (horizontal ? lastRect.right : lastRect.bottom)) {
       chosen = {
         mediaId: waitingEls[waitingEls.length - 1].dataset.mediaId ?? '',
         edge: 'after',
@@ -354,13 +357,13 @@
       let bestDist = Infinity;
       for (const el of waitingEls) {
         const rect = el.getBoundingClientRect();
-        const mid = rect.top + rect.height / 2;
-        const dist = Math.abs(event.clientY - mid);
+        const mid = horizontal ? rect.left + rect.width / 2 : rect.top + rect.height / 2;
+        const dist = Math.abs(coordinate - mid);
         if (dist < bestDist) {
           bestDist = dist;
           chosen = {
             mediaId: el.dataset.mediaId ?? '',
-            edge: event.clientY < mid ? 'before' : 'after',
+            edge: coordinate < mid ? 'before' : 'after',
           };
         }
       }
@@ -546,8 +549,12 @@
   $effect(() => {
     const element = listEl;
     if (!element) return;
-    const scrolled = () => (scrollTop = element.scrollTop);
-    const resized = () => (viewHeight = element.clientHeight);
+    const across = horizontal;
+    const scrolled = () => (scrollTop = across ? element.scrollLeft : element.scrollTop);
+    const resized = () => (viewHeight = across ? element.clientWidth : element.clientHeight);
+    heights.clear();
+    rowHeight = across ? 220 : 64;
+    heightsChanged = ++heightsVersion;
     resized();
     scrolled();
     element.addEventListener('scroll', scrolled, { passive: true });
@@ -566,7 +573,8 @@
     const children = drawnRows();
     const measured: [string, number][] = [];
     for (let index = 0; index < rows.length && index < children.length; index += 1) {
-      const height = children[index].getBoundingClientRect().height;
+      const rect = children[index].getBoundingClientRect();
+      const height = horizontal ? rect.width : rect.height;
       if (height) measured.push([rows[index].id, height]);
     }
     if (!measured.length) return;
@@ -618,13 +626,16 @@
     if (!drawnIndexes.includes(index)) {
       const top = offsets[index];
       const bottom = offsets[index + 1];
-      if (top < listEl.scrollTop) listEl.scrollTop = top;
-      else if (bottom > listEl.scrollTop + listEl.clientHeight)
-        listEl.scrollTop = bottom - listEl.clientHeight;
-      scrollTop = listEl.scrollTop;
+      const start = horizontal ? listEl.scrollLeft : listEl.scrollTop;
+      const length = horizontal ? listEl.clientWidth : listEl.clientHeight;
+      const next = Math.min(top, Math.max(start, bottom - length));
+      if (horizontal) listEl.scrollLeft = next;
+      else listEl.scrollTop = next;
+      scrollTop = next;
       await tick();
     }
     drawnRows()[drawnIndexes.indexOf(index)]?.scrollIntoView?.({
+      inline: 'nearest',
       block: 'nearest',
     });
   }
@@ -728,6 +739,23 @@
       return;
     }
 
+    if (
+      horizontal &&
+      !event.altKey &&
+      target?.closest('.media-select') &&
+      (event.key === 'ArrowRight' || event.key === 'ArrowLeft')
+    ) {
+      event.preventDefault();
+      const next = current + (event.key === 'ArrowRight' ? 1 : -1);
+      if (list[next]) {
+        await revealRow(next);
+        drawnRows()
+          [drawnIndexes.indexOf(next)]?.querySelector<HTMLButtonElement>('.media-select')
+          ?.focus();
+        await selectQueueMedia(list[next].id);
+      }
+      return;
+    }
     if (event.key === 'ArrowRight' && target?.closest('.media-select')) {
       const nextBtn =
         rowEl.querySelector<HTMLButtonElement>('.row-retry') ??
@@ -897,7 +925,12 @@
         {@const isStop = drawnIndexes[index] === activeRowIndex}
         {@const probeError = media.probe_status === 'failed' ? probeErrorSentence(media) : ''}
         {@const ownTitle = media.own_settings && ownPlanLine ? ownPlanLine(media) : ''}
-        {#if gap}<div class="media-gap" aria-hidden="true" style:height="{gap}px"></div>{/if}
+        {#if gap}<div
+            class="media-gap"
+            aria-hidden="true"
+            style:height={horizontal ? undefined : gap + 'px'}
+            style:width={horizontal ? gap + 'px' : undefined}
+          ></div>{/if}
         <div
           class="media-row"
           role="listitem"
@@ -1098,7 +1131,8 @@
       {#if padBottom}<div
           class="media-gap"
           aria-hidden="true"
-          style:height="{padBottom}px"
+          style:height={horizontal ? undefined : padBottom + 'px'}
+          style:width={horizontal ? padBottom + 'px' : undefined}
         ></div>{/if}
     </div>
     {#if onSkipToStart}

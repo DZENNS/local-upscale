@@ -1085,3 +1085,17 @@ download or run them in normal jobs until real weights are trained, cleared, and
     analog VHS/MiniDV/DVD restorer (7-field window, 5.56M parameters), planned under PolyForm Shield 1.0.0 in `HerRei/localsr-app-models`. No weights yet.
   - **LocalSR Video Flicker Fix (`localsr_video_flicker`)** — 1× post-upscale temporal flicker-fix
     pass (`TemporalFix / BC2`, 4-frame window), planned under PolyForm Shield 1.0.0 in `HerRei/localsr-app-models`. No weights yet.
+
+### WinkyUpscaler 2 (Fast and Detailed)
+
+- Publisher: Luca Castelli (zyromay / Winky, https://getwinky.me).
+- Source and release: <https://github.com/zyromay/WinkyUpscaler-2/releases/tag/v2.0>, commit `9305149`.
+- Both weights and architecture: Apache-2.0, with LICENSE and NOTICE from the release retained
+  beside the adapted inference source. Commercial use is allowed by the stated license.
+- Fast: `WinkyUpscaler2-Fast_x4.safetensors`, 6,472,940 bytes, SHA-256
+  `880dd0468dc697d01b96ba21b0956f4e19c5cf4b700640b698bdfc35bb89689f`.
+- Detailed: `WinkyUpscaler2-Detailed_x4.safetensors`, 40,866,972 bytes, SHA-256
+  `fca51d75519d6b6650bdc26cc549805d29e6c6a1a63ad9909a53a052c814b231`.
+- The publisher reports CC0 / Public Domain Mark images and text rendered with OFL fonts;
+  see the upstream [dataset disclosure](https://github.com/zyromay/WinkyUpscaler-2/blob/main/DATASET.md)
+  for portrait-rights caveats. Only publisher-supplied weights are downloaded; never bundled.

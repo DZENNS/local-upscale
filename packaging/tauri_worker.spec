@@ -74,6 +74,18 @@ datas = spandrel_datas + [
         "localsr/image_models/pulse",
     ),
     (
+        str(SOURCE / "localsr" / "image_models" / "winky" / "LICENSE"),
+        "localsr/image_models/winky",
+    ),
+    (
+        str(SOURCE / "localsr" / "image_models" / "winky" / "NOTICE"),
+        "localsr/image_models/winky",
+    ),
+    (
+        str(SOURCE / "localsr" / "image_models" / "winky" / "NOTICE.md"),
+        "localsr/image_models/winky",
+    ),
+    (
         str(SOURCE / "localsr" / "image_models" / "kandinsky_sr" / "NOTICE.md"),
         "localsr/image_models/kandinsky_sr",
     ),

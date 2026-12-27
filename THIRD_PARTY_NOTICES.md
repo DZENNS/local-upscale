@@ -648,6 +648,12 @@ notice, not a replacement for their license texts.
   independent reimplementation trained on `Phips/lucid-cc0-v2-hc` (CC0 photos from pxhere).
   Attribution and MIT text are in `src/localsr/image_models/pulse/NOTICE.md`; weights are optional
   checksum-pinned downloads and are not included in installers.
+- **WinkyUpscaler 2 / WinkyNet** (Luca Castelli, zyromay / Winky, Apache-2.0,
+  [release v2.0](https://github.com/zyromay/WinkyUpscaler-2/releases/tag/v2.0)).
+  LocalSR adapts the fused FP32 architecture for inference; license, attribution and changes
+  are in `src/localsr/image_models/winky/`. The Fast/Detailed weights are optional upstream
+  downloads pinned by SHA-256; no weights are bundled. On real photographs the developer's
+  reported quality advantage over Real-ESRGAN does not hold consistently.
 - **Curated checkpoints** — each catalog entry shows its author, source, and license before
   download. CC-BY checkpoints require attribution. The official Real-ESRGAN ×2 project/asset is
   recorded as BSD-3-Clause and the official FBCNN project/model-zoo asset as Apache-2.0. The face-tuned

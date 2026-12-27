@@ -598,6 +598,68 @@ MODEL_CATALOG = (
         vram_estimate_mb=700,
         commercial_use_status="allowed",
     ),
+    # Experimental opt-in models: no automatic Quick/Best selection and no claimed
+    # timing or Neural Engine capability until measured on representative hardware.
+    CatalogModel(
+        model_id="winky_v2_fast_x4",
+        family="winky_upscaler_v2",
+        variant="Compact",
+        role="Fast everyday photo upscaling",
+        stage="upscale",
+        name="Winky V2 Fast",
+        filename="WinkyUpscaler2-Fast_x4.safetensors",
+        description=(
+            "Compact ×4 WinkyNet (1.62M parameters) for everyday photos and batch processing. "
+            "Dense repeating patterns can become wavy; speed depends on your hardware."
+        ),
+        size_bytes=6_472_940,
+        sha256="880dd0468dc697d01b96ba21b0956f4e19c5cf4b700640b698bdfc35bb89689f",
+        download_url=(
+            "https://github.com/zyromay/WinkyUpscaler-2/releases/download/v2.0/"
+            "WinkyUpscaler2-Fast_x4.safetensors"
+        ),
+        architecture="WinkyNet",
+        native_scale=4,
+        purposes=(ModelPurpose.PHOTO,),
+        quality_tier=QualityTier.HIGH,
+        speed_tier=SpeedTier.FAST,
+        recommended_halo=64,
+        source_url="https://github.com/zyromay/WinkyUpscaler-2/releases/tag/v2.0",
+        license_name="Apache-2.0",
+        author="Luca Castelli (zyromay / Winky)",
+        commercial_use_status="allowed",
+        preset_eligible=False,
+    ),
+    CatalogModel(
+        model_id="winky_v2_detailed_x4",
+        family="winky_upscaler_v2",
+        variant="High detail",
+        role="Detailed photos, hair, edges and mild blur",
+        stage="upscale",
+        name="Winky V2 Detailed",
+        filename="WinkyUpscaler2-Detailed_x4.safetensors",
+        description=(
+            "×4 WinkyNet (10.21M parameters) for detailed photos, hair, edges and blur. "
+            "May add grain to smooth areas or change tiny letters; compare with the original."
+        ),
+        size_bytes=40_866_972,
+        sha256="fca51d75519d6b6650bdc26cc549805d29e6c6a1a63ad9909a53a052c814b231",
+        download_url=(
+            "https://github.com/zyromay/WinkyUpscaler-2/releases/download/v2.0/"
+            "WinkyUpscaler2-Detailed_x4.safetensors"
+        ),
+        architecture="WinkyNet",
+        native_scale=4,
+        purposes=(ModelPurpose.PHOTO,),
+        quality_tier=QualityTier.MAXIMUM,
+        speed_tier=SpeedTier.MEDIUM,
+        recommended_halo=192,
+        source_url="https://github.com/zyromay/WinkyUpscaler-2/releases/tag/v2.0",
+        license_name="Apache-2.0",
+        author="Luca Castelli (zyromay / Winky)",
+        commercial_use_status="allowed",
+        preset_eligible=False,
+    ),
     CatalogModel(
         model_id="localsr_anime_x4_v1",
         family="localsr_anime",

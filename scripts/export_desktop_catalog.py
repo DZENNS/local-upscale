@@ -131,6 +131,9 @@ def _encode_catalog_model(
         entry["redistribution_allowed"] = (
             model.license_name == "CC BY 4.0" and model.commercial_use_status == "allowed"
         )
+    if model.architecture == "WinkyNet":
+        # Newly integrated; no automatic presets until multi-device validation.
+        entry["support_tier"] = "labs"
     if model.model_id == "realplksr_hfa2k_anime_x4":
         # Softens lines and screentones, darkens paper and washes out colour on
         # manga and comic scans (#97, #122).

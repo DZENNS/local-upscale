@@ -97,6 +97,7 @@ mod state;
 mod stay_awake;
 mod step_results;
 mod steps;
+mod studio_policy;
 mod system_accent;
 mod system_dir;
 mod target_size;
@@ -555,8 +556,19 @@ fn build_application(
             show_startup_notices(app.handle(), &state);
         }
         *lock(&state.bundled_engine_path)? = worker::bundled_engine_executable(app.handle());
-        let pins = lock(&state.settings)?.recipe_pins.clone();
-        native_menu::install(app, &lock(&state.recipes)?, &pins)?;
+        let (pins, compact) = {
+            let settings = lock(&state.settings)?;
+            let compact = crate::studio_policy::ModelPolicy::for_settings(&settings).compact();
+            (
+                if compact {
+                    Vec::new()
+                } else {
+                    settings.recipe_pins.clone()
+                },
+                compact,
+            )
+        };
+        native_menu::install(app, &lock(&state.recipes)?, &pins, compact)?;
         tray::install(app.handle());
         #[cfg(target_os = "macos")]
         macos_window::configure_main_window(app.handle());

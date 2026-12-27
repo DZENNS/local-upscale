@@ -1,3 +1,4 @@
+import { studioFocused, studioVideoUpscaler } from './studioFocus';
 import { available, isComingSoon } from './comingSoon';
 import { editSpeed } from './editing';
 import { ANALOG_CLEANUP_DEF, ANALOG_CLEANUP_STEP, TEMPORAL_DEFAULT } from './fixRows';
@@ -1021,7 +1022,13 @@ export function modelsForTask(
   }
   if (task === 'upscale' || task === 'video') {
     return catalogModels.filter(
-      (model) => model.native_scale > 1 && !model.purposes.includes('face') && !isStepModel(model),
+      (model) =>
+        model.native_scale > 1 &&
+        !model.purposes.includes('face') &&
+        !isStepModel(model) &&
+        (task !== 'video' ||
+          !studioFocused(snapshot.settings) ||
+          studioVideoUpscaler(model.model_id)),
     );
   }
   return [];
@@ -1095,6 +1102,19 @@ export function choosePresetModel(
 ): CatalogModel | undefined {
   const restoring = task === 'denoise' || (task === 'video' && videoTask === 'denoise');
   const candidates = modelsForTask(snapshot, task, videoTask);
+  // Studio Quick/Best are the two faithful PULSE profiles. HAT-L, Winky,
+  // Recover and Live remain explicit choices, not hidden preset downloads.
+  if (studioFocused(snapshot.settings) && !restoring) {
+    const preferred = quality === 'quick' ? 'localsr_quick_x4_v1' : 'localsr_best_x4_v1';
+    return (
+      candidates.find(
+        (model) => model.model_id === preferred && fitFor(model, device) !== 'too_heavy',
+      ) ??
+      candidates.find(
+        (model) => studioVideoUpscaler(model.model_id) && fitFor(model, device) !== 'too_heavy',
+      )
+    );
+  }
   const pinned = restoring
     ? undefined
     : candidates.find(

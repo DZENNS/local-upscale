@@ -7,7 +7,7 @@
   export let addFiles: () => void;
   export let addFolder: (() => void) | undefined = undefined;
   export let dropping = false;
-  export let openWorkflows: () => void = () => {};
+  export let openWorkflows: (() => void) | undefined = undefined;
   export let openWhatsNew: (opener?: HTMLElement | null) => void = () => {};
 
   let wellEl: HTMLDivElement;
@@ -165,7 +165,9 @@
         title={dropping ? $t('viewer.empty.dropToAdd') : $t('viewer.empty.dropHere')}
         line={$t('viewer.empty.tagline')}
         {actions}
-        quietAction={{ label: $t('viewer.empty.startFromWorkflow'), onClick: openWorkflows }}
+        quietAction={openWorkflows
+          ? { label: $t('viewer.empty.startFromWorkflow'), onClick: openWorkflows }
+          : undefined}
         secondaryQuietAction={{
           label: $t('whatsNew.title'),
           onClick: (event) =>

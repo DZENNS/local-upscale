@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { studioFocused, studioFinishAllowed } from './lib/studioFocus';
   import { onDestroy, tick } from 'svelte';
   import AmountSlider from './AmountSlider.svelte';
   import HelpTip from './HelpTip.svelte';
@@ -125,7 +126,11 @@
     undefined,
     undefined,
     $t,
-  ).filter((row) => BUILT.includes(row.id));
+  ).filter(
+    (row) =>
+      BUILT.includes(row.id) &&
+      (!studioFocused(settings) || studioFinishAllowed(mediaKind, row.id)),
+  );
   $: textMaskOffered =
     mediaKind === 'image' &&
     features.includes(TEXT_MASK_FEATURE) &&
@@ -365,7 +370,12 @@
               <span class="fix-tag">{$t('common.labs')}</span>
             {/if}
             {#if row.tip || row.title}
-              <HelpTip label={row.label} text={row.tip || row.title} />
+              <HelpTip
+                label={row.label}
+                text={studioFocused(settings) && row.id === FACES_STEP
+                  ? $t('studio.focus.faceWarning')
+                  : row.tip || row.title}
+              />
             {/if}
             {#if ticked && row.id === TEXT_STEP && textMaskOffered}
               <button

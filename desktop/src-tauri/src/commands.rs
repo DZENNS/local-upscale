@@ -247,6 +247,7 @@ pub(crate) fn start_edit_checked(
     state: &AppState,
     input: crate::editing::StartEditInput,
 ) -> AppResult<()> {
+    crate::studio_policy::ModelPolicy::for_state(state)?.require_advanced()?;
     ensure_edit_can_start(state)?;
     let (model, bundle_dir, custom_files) =
         if input.model_id == crate::editing::CUSTOM_EDIT_MODEL_ID {
@@ -304,6 +305,7 @@ pub(crate) fn start_edit_checked(
         .as_ref()
         .map_or(&[][..], |copy| copy.paths.as_slice());
     let _scheduler = lock(&state.scheduler)?;
+    crate::studio_policy::ModelPolicy::for_state(state)?.require_advanced()?;
     ensure_edit_can_start(state)?;
     validate_edit_placement_engine(&input, lock(&state.engine)?.as_ref())?;
     // Checked now so a Quick edit without its file never queues; resolved again at send time.
@@ -752,6 +754,7 @@ pub(crate) fn edit_estimate_items(
     state: &AppState,
     input: &crate::editing::StartEditInput,
 ) -> AppResult<Option<(Value, Vec<crate::types::MediaItem>)>> {
+    crate::studio_policy::ModelPolicy::for_state(state)?.require_advanced()?;
     // Your own files differ from one run to the next under one id: no honest number.
     if input.model_id == crate::editing::CUSTOM_EDIT_MODEL_ID {
         return Ok(None);
@@ -2769,7 +2772,10 @@ pub(crate) fn set_media_settings_checked(
         // The same checks the saved settings go through, on the shared settings with these
         // laid over them.
         let shared = lock(&state.settings)?.clone();
-        validate_settings(&own.over_settings(&shared))?;
+        let effective = own.over_settings(&shared);
+        crate::studio_policy::ModelPolicy::for_settings(&shared)
+            .validate_settings_choices(&effective)?;
+        validate_settings(&effective)?;
     }
     // Start reads each file's own settings under this lock.
     let _scheduler = lock(&state.scheduler)?;
@@ -3107,11 +3113,23 @@ pub fn save_settings(
     if only_if_queue_idle == Some(true) && lock(&state.database)?.has_inflight_jobs()? {
         return Ok(());
     }
-    let pins_before = lock(&state.settings)?.recipe_pins.clone();
+    let (pins_before, compact_before) = {
+        let settings = lock(&state.settings)?;
+        (
+            settings.recipe_pins.clone(),
+            crate::studio_policy::ModelPolicy::for_settings(&settings).compact(),
+        )
+    };
     let stretch_before = lock(&state.settings)?.fits_stretch.clone();
     save_settings_checked(&state, settings)?;
     // The Presets menu gives its shortcuts to the pins.
-    if lock(&state.settings)?.recipe_pins != pins_before {
+    let rebuild = {
+        let settings = lock(&state.settings)?;
+        settings.recipe_pins != pins_before
+            || crate::studio_policy::ModelPolicy::for_settings(&settings).compact()
+                != compact_before
+    };
+    if rebuild {
         native_menu::reconcile(&app);
     }
     if lock(&state.settings)?.fits_stretch != stretch_before {
@@ -3133,6 +3151,18 @@ pub fn save_settings(
 pub(crate) fn save_settings_checked(state: &AppState, mut settings: UiSettings) -> AppResult<()> {
     crate::updates::ensure_not_installing(state)?;
     if crate::studio_build() {
+        let previous = lock(&state.settings)?.clone();
+        if settings.studio_advanced_models.is_none() {
+            settings.studio_advanced_models = previous.studio_advanced_models;
+        }
+        let previous_policy = crate::studio_policy::ModelPolicy::for_settings(&previous);
+        previous_policy.preserve_hidden_pins(&previous, &mut settings);
+        // Turning off Advanced deliberately migrates its active hidden settings. In an
+        // already compact session, refuse attempts to select a hidden model or feature.
+        if previous_policy.compact() {
+            crate::studio_policy::ModelPolicy::for_settings(&settings)
+                .validate_settings_choices(&settings)?;
+        }
         if settings
             .studio_save_directory
             .as_deref()
@@ -3146,6 +3176,7 @@ pub(crate) fn save_settings_checked(state: &AppState, mut settings: UiSettings) 
         }
     } else {
         settings.studio_save_directory = None;
+        settings.studio_advanced_models = None;
     }
     validate_settings(&settings)?;
     {
@@ -3416,6 +3447,9 @@ pub fn set_preference(
             }
         }
     }
+    if name == "studio_advanced_models" {
+        native_menu::reconcile(&app);
+    }
     if name == "show_in_menu_bar" && value.as_bool() == Some(false) {
         let _scheduler = lock(&state.scheduler)?;
         worker::dispatch_next_locked(&state, &app)?;
@@ -3541,11 +3575,32 @@ pub(crate) fn apply_preference(state: &AppState, name: &str, value: &Value) -> A
                     AppError::Validation("preview_patch_shown must be true or false".into())
                 })?;
             }
-            "suggestions" => settings.suggestions = bool_value()?,
+            "suggestions" => {
+                let enabled = bool_value()?;
+                if enabled {
+                    crate::studio_policy::ModelPolicy::for_settings(&settings)
+                        .require_advanced()?;
+                }
+                settings.suggestions = enabled;
+            }
             "photo_recover" => settings.photo_recover = bool_value()?,
-            "photo_flash" => settings.photo_flash = bool_value()?,
+            "photo_flash" => {
+                let enabled = bool_value()?;
+                if enabled {
+                    crate::studio_policy::ModelPolicy::for_settings(&settings)
+                        .require_advanced()?;
+                }
+                settings.photo_flash = enabled;
+            }
             "live_video" => settings.live_video = bool_value()?,
-            "expand" => settings.expand = bool_value()?,
+            "expand" => {
+                let enabled = bool_value()?;
+                if enabled {
+                    crate::studio_policy::ModelPolicy::for_settings(&settings)
+                        .require_advanced()?;
+                }
+                settings.expand = enabled;
+            }
             "hardware_video_encode" => settings.hardware_video_encode = bool_value()?,
             "hardware_video_decode" => settings.hardware_video_decode = bool_value()?,
             "auto_detect_content" => settings.auto_detect_content = bool_value()?,
@@ -3554,7 +3609,19 @@ pub(crate) fn apply_preference(state: &AppState, name: &str, value: &Value) -> A
             "open_output_on_finish" => {
                 settings.open_output_on_finish = !crate::studio_build() && bool_value()?
             }
-            "auto_recipe_on_open" => settings.auto_recipe_on_open = bool_value()?,
+            "auto_recipe_on_open" => {
+                let enabled = bool_value()?;
+                if enabled {
+                    crate::studio_policy::ModelPolicy::for_settings(&settings)
+                        .require_advanced()?;
+                }
+                settings.auto_recipe_on_open = enabled;
+            }
+            "studio_advanced_models" if crate::studio_build() => {
+                settings.studio_advanced_models = Some(bool_value()?);
+                crate::studio_policy::ModelPolicy::for_settings(&settings)
+                    .normalize_settings(&mut settings);
+            }
             "festive_snow" => settings.festive_snow = bool_value()?,
             "appearance" => {
                 let appearance = value
@@ -3660,7 +3727,9 @@ pub(crate) fn apply_preference(state: &AppState, name: &str, value: &Value) -> A
             drop(settings);
             crate::patch_preview::switched_off(state);
         }
-    } else if name == "suggestions" && !lock(&state.settings)?.suggestions {
+    } else if (name == "suggestions" || name == "studio_advanced_models")
+        && !lock(&state.settings)?.suggestions
+    {
         crate::autopilot::switched_off(state);
     } else if unpaused_for_hidden_tray {
         crate::worker::set_queue_paused_locked(state, false);
@@ -3720,8 +3789,19 @@ pub fn save_recipe(
 }
 
 fn rebuild_presets_menu(state: &AppState, app: &AppHandle) -> AppResult<()> {
-    let pins = lock(&state.settings)?.recipe_pins.clone();
-    native_menu::rebuild(app, &lock(&state.recipes)?, &pins).map_err(|error| {
+    let (pins, compact) = {
+        let settings = lock(&state.settings)?;
+        let compact = crate::studio_policy::ModelPolicy::for_settings(&settings).compact();
+        (
+            if compact {
+                Vec::new()
+            } else {
+                settings.recipe_pins.clone()
+            },
+            compact,
+        )
+    };
+    native_menu::rebuild(app, &lock(&state.recipes)?, &pins, compact).map_err(|error| {
         AppError::Config(format!(
             "could not refresh the native presets menu: {error}"
         ))
@@ -3730,6 +3810,7 @@ fn rebuild_presets_menu(state: &AppState, app: &AppHandle) -> AppResult<()> {
 
 pub(crate) fn save_recipe_checked(state: &AppState, mut recipe: Recipe) -> AppResult<()> {
     crate::updates::ensure_not_installing(state)?;
+    crate::studio_policy::ModelPolicy::for_state(state)?.require_advanced()?;
     recipe.name = recipe.name.trim().chars().take(60).collect();
     {
         let edit_entries = crate::editing::bundled_entries()?;
@@ -4068,6 +4149,7 @@ pub fn delete_recipe(state: State<'_, Arc<AppState>>, app: AppHandle, id: String
 
 pub(crate) fn delete_recipe_checked(state: &AppState, id: &str) -> AppResult<()> {
     crate::updates::ensure_not_installing(state)?;
+    crate::studio_policy::ModelPolicy::for_state(state)?.require_advanced()?;
     remove_recipe(state, id)
 }
 
@@ -4095,12 +4177,26 @@ pub fn plan_job(
 
 pub(crate) fn plan_job_checked(
     state: &AppState,
-    settings: UiSettings,
+    mut settings: UiSettings,
     options: PlanJobOptions,
 ) -> AppResult<Vec<crate::job_plan::PlanStage>> {
+    let policy = crate::studio_policy::ModelPolicy::for_state(state)?;
+    policy.validate_settings_choices(&settings)?;
+    if policy.compact() {
+        if settings.task == "video" {
+            if let Some(id) = options
+                .selected_video_model_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+            {
+                policy.require_model(id)?;
+            }
+        }
+        policy.normalize_settings(&mut settings);
+    }
     validate_step_stages(&settings.step_stages, None)?;
     let _ = state.reconcile_catalog_on_disk();
-    let catalog = lock(&state.catalog)?.clone();
+    let catalog = policy.catalog(state)?;
     let capabilities = lock(&state.capabilities)?.clone();
     let effective = crate::job_plan::with_listed_device(&settings, &capabilities);
     let steps = crate::steps::registry();
@@ -4161,7 +4257,8 @@ pub(crate) fn plan_job_checked(
         .using_temporal_video
         .unwrap_or_else(|| crate::job_plan::default_using_temporal_video(&effective));
 
-    let step_models = crate::editing::step_models_in(&model_root)?;
+    let mut step_models = crate::editing::step_models_in(&model_root)?;
+    policy.filter_edit_entries(&mut step_models);
     let plan_options = crate::job_plan::PlanOptions {
         using_temporal_video,
         selected_video_model,
@@ -4400,7 +4497,7 @@ fn start_jobs_at(state: &AppState, mut input: StartBatchInput, press: Instant) -
     let mut runnable = Vec::with_capacity(painted_inputs.len());
     {
         let features = engine_features(state)?;
-        let catalog = lock(&state.catalog)?;
+        let catalog = crate::studio_policy::ModelPolicy::for_state(state)?.catalog(state)?;
         for (item, photo_input, own_selection) in painted_inputs {
             let extra = optional_step_models_for_media(
                 &catalog,
@@ -4674,6 +4771,11 @@ fn input_for_photo(
     let steps = crate::steps::registry();
     let mut photo_input = input.clone();
     if media.kind == "video" {
+        crate::studio_policy::ModelPolicy::for_state(state)?.check_live_size(
+            input,
+            media.width,
+            media.height,
+        )?;
         return Ok(photo_input);
     }
     let raw = is_raw_photo(&media.path);
@@ -5773,10 +5875,13 @@ pub(crate) fn retry_job_checked(
         ));
     }
     let mut request: Value = serde_json::from_str(&source.request_json)?;
+    let policy = crate::studio_policy::ModelPolicy::for_state(state)?;
+    policy.validate_retry(&request)?;
     if let Some(reason) = retired_faces_refusal(&request) {
         return Err(AppError::Validation(reason.into()));
     }
     relocate_portable_request_paths(state, &mut request);
+    policy.validate_retry_paths(state, &request_model_paths(&request))?;
     // The stored request carries the approval it was started with; an own checkpoint
     // that can run code must still be granted and approved as it is now.
     check_retry_checkpoint_consent(state, &request)?;
@@ -5791,6 +5896,7 @@ pub(crate) fn retry_job_checked(
             return Err(AppError::Validation(QUEUED_JOB_CANNOT_RUN.into()));
         }
         let mut child_request: Value = serde_json::from_str(&child.request_json)?;
+        policy.validate_retry(&child_request)?;
         if child_request["type"].as_str() != Some("job_request") {
             return Err(AppError::Validation(QUEUED_JOB_CANNOT_RUN.into()));
         }
@@ -5798,6 +5904,7 @@ pub(crate) fn retry_job_checked(
             return Err(AppError::Validation(reason.into()));
         }
         relocate_portable_request_paths(state, &mut child_request);
+        policy.validate_retry_paths(state, &request_model_paths(&child_request))?;
         check_retry_checkpoint_consent(state, &child_request)?;
         for path in request_model_paths(&child_request) {
             state.grants.check_model_path(&path)?;
@@ -6667,7 +6774,7 @@ fn trial_candidates(
     }
     let step_models = {
         let features = engine_features(state)?;
-        let catalog = lock(&state.catalog)?;
+        let catalog = crate::studio_policy::ModelPolicy::for_state(state)?.catalog(state)?;
         let mut not_installed = Vec::new();
         optional_step_models(
             &catalog,
@@ -6681,9 +6788,11 @@ fn trial_candidates(
     // With several fixes it is the last one: the fixes before it keep their models.
     let active_fix = base.fix_stages.last().map(|stage| stage.fix.clone());
     let mut candidates = Vec::with_capacity(model_ids.len());
+    let policy = crate::studio_policy::ModelPolicy::for_state(state)?;
     for model_id in model_ids {
+        policy.require_model(model_id)?;
         let (halo, fixes, name) = {
-            let catalog = lock(&state.catalog)?;
+            let catalog = policy.catalog(state)?;
             let model = catalog
                 .models
                 .iter()
@@ -7170,7 +7279,7 @@ pub(crate) fn start_estimate_items(
         }
         // As the job carries it; a model still to download only means no measured time yet.
         let photo_selection = {
-            let catalog = lock(&state.catalog)?;
+            let catalog = crate::studio_policy::ModelPolicy::for_state(state)?.catalog(state)?;
             let extra = optional_step_models(
                 &catalog,
                 &state.model_root(),
@@ -7720,6 +7829,7 @@ fn start_benchmark_checked(state: &Arc<AppState>, input: StartBenchmarkInput) ->
     let _requested_device = input.device;
 
     let job_id = format!("benchmark-{}", Uuid::new_v4());
+    let policy = crate::studio_policy::ModelPolicy::for_state(state)?;
     let (include_speeds, mut message) = if is_v4 {
         // Every v4 run includes the unscored phase, even for callers with the old option.
         let message = json!({"type":"benchmark_request", "data": {
@@ -7729,17 +7839,18 @@ fn start_benchmark_checked(state: &Arc<AppState>, input: StartBenchmarkInput) ->
             "model_name": BENCHMARK_V4_MODEL_NAME,
             "workload": workload,
             "device": "cpu",
-            "estimate_all": true,
+            "estimate_all": !policy.compact(),
         }});
-        (true, message)
+        (!policy.compact(), message)
     } else {
         let model_speeds_supported = engine
             .as_ref()
             .is_some_and(|e| e.features.iter().any(|f| f == "speed_probe_v1"));
-        let include_speeds = model_speeds_supported && input.model_speeds.unwrap_or(true);
+        let include_speeds =
+            !policy.compact() && model_speeds_supported && input.model_speeds.unwrap_or(true);
 
         let installed_models = {
-            let catalog = lock(&state.catalog)?;
+            let catalog = policy.catalog(state)?;
             let candidates = benchmark_preset_candidates(&catalog.models);
             if candidates.is_empty() {
                 return Err(AppError::Config(
@@ -9320,6 +9431,7 @@ pub async fn verify_model(
     state: State<'_, Arc<AppState>>,
     model_id: String,
 ) -> AppResult<crate::model_verification::ModelVerification> {
+    crate::studio_policy::ModelPolicy::for_state(&state)?.require_model(&model_id)?;
     crate::model_verification::verify_model(state.inner().clone(), model_id).await
 }
 
@@ -9340,6 +9452,7 @@ pub fn remove_model(
 }
 
 fn remove_model_checked(state: &AppState, model_id: &str) -> AppResult<()> {
+    crate::studio_policy::ModelPolicy::for_state(state)?.require_model(model_id)?;
     let _scheduler = lock(&state.scheduler)?;
     ensure_not_moving_models(state)?;
     ensure_not_missing_model_root(state)?;
@@ -10731,6 +10844,7 @@ pub(crate) fn preview_batch_input(
     media: Option<&crate::types::MediaItem>,
     effective_task: &str,
 ) -> AppResult<StartBatchInput> {
+    crate::studio_policy::ModelPolicy::for_state(state)?.validate_settings_choices(settings)?;
     let restoring = effective_task == "denoise"
         || (effective_task == "video" && settings.video_task == "denoise");
     let using_temporal_video = effective_task == "video"
@@ -12408,6 +12522,9 @@ fn prepare_start_input(
     input: &mut StartBatchInput,
     scope: StartScope,
 ) -> AppResult<()> {
+    let policy = crate::studio_policy::ModelPolicy::for_state(state)?;
+    policy.validate_batch(input)?;
+    policy.check_memory(input, lock(&state.capabilities)?.system_ram_total)?;
     input.device = resolve_device(state, &input.device)?;
     if scope == StartScope::Job {
         keep_alpha_output_format(input);
@@ -13791,6 +13908,8 @@ fn resolve_model_selection_with(
     input: &StartBatchInput,
     mut missing: Option<&mut Vec<String>>,
 ) -> AppResult<ModelSelection> {
+    let policy = crate::studio_policy::ModelPolicy::for_state(state)?;
+    policy.validate_batch(input)?;
     validate_fix_selections(&input.fix_stages)?;
     let restoring =
         input.task == "denoise" || (input.task == "video" && input.video_task == "denoise");
@@ -13804,7 +13923,7 @@ fn resolve_model_selection_with(
     }
     let features = engine_features(state)?;
     let target_skips_model = target_needs_no_model(state, input)?;
-    let catalog = lock(&state.catalog)?;
+    let catalog = policy.catalog(state)?;
     if input.task == "video" && input.video_model_id != "frame_by_frame" {
         if let Some(soon) = catalog
             .video_models
@@ -14351,6 +14470,11 @@ fn prepare_request_for(
     let extended = features
         .iter()
         .any(|feature| feature == "model_prepare_extended");
+    if crate::studio_policy::ModelPolicy::for_state(state)?.compact()
+        && input.model_id == crate::catalog::RECOVER_MODEL_ID
+    {
+        return Ok(None);
+    }
     // Settings a job would refuse leave nothing to prepare.
     let Ok(selection) = resolve_model_selection(state, &input) else {
         return Ok(None);

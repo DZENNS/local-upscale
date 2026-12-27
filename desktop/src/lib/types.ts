@@ -885,6 +885,8 @@ export interface UiSettings {
   output_directory: string;
   /** Studio-only public export folder; processing results live in private working storage. */
   studio_save_directory?: string;
+  /** Opt-in full catalog and advanced tools, Studio only. */
+  studio_advanced_models?: boolean;
   /** The stored folder stays available in every mode. Missing means Folder. */
   output_location?: OutputLocation;
   output_format: 'png' | 'jpg' | 'tif' | 'webp' | 'heic' | 'dng' | 'fits';

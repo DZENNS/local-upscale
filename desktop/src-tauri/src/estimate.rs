@@ -1341,10 +1341,10 @@ pub(crate) fn model_times_for(
     media_id: Option<String>,
     neural_override: Option<bool>,
 ) -> AppResult<Vec<ModelTime>> {
-    let catalog = lock(&state.catalog)?.clone();
+    let settings = lock(&state.settings)?.clone();
+    let catalog = crate::studio_policy::ModelPolicy::for_settings(&settings).catalog(state)?;
     let capabilities = lock(&state.capabilities)?.clone();
     let engine = lock(&state.engine)?.clone();
-    let settings = lock(&state.settings)?.clone();
     let db = lock(&state.database)?;
     let photo = media_id
         .as_deref()

@@ -23,6 +23,7 @@
   import ModelCredit from './ModelCredit.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import OutputSheet from './OutputSheet.svelte';
+  import { studioFocused, studioVideoUpscaler, STUDIO_RECOVER } from './lib/studioFocus';
   import PlanSheet from './PlanSheet.svelte';
   import Popover from './Popover.svelte';
   import PromptExamples from './PromptExamples.svelte';
@@ -176,6 +177,7 @@
   export let editPrompt: string;
   let promptField: HTMLTextAreaElement | undefined;
   let examplesOpen = false;
+  $: focusedStudio = studioFocused(settings);
   $: scopeSwitchShown = showScopeSwitch(settings.task, snapshot.media, selectedMedia);
   $: scopeLabels = scopeLabel(selectedMedia?.kind, isMixedMedia(snapshot.media), $t);
   $: hasOwnSettings = Boolean(selectedMedia?.own_settings);
@@ -488,12 +490,14 @@
   $: engineFeatures = snapshot.engine?.features ?? [];
   $: cutoutModel = backgroundModel(snapshot.catalog.models);
   $: cutoutRemoved = backgroundRemoved(settings);
-  $: cutoutShown = backgroundRowShown({
-    task: settings.task,
-    features: engineFeatures,
-    model: cutoutModel,
-    removed: cutoutRemoved,
-  });
+  $: cutoutShown =
+    !focusedStudio &&
+    backgroundRowShown({
+      task: settings.task,
+      features: engineFeatures,
+      model: cutoutModel,
+      removed: cutoutRemoved,
+    });
   $: cutoutSupported = engineFeatures.includes('image_background_removal');
   $: cutoutDownload =
     cutoutModel && !cutoutModel.installed ? formatBytes(cutoutModel.size_bytes) : '';
@@ -1042,7 +1046,10 @@
   // bundles (Kandinsky ImageSR) for photos and temporal video models (FlashVSR / SeedVR2) for videos.
   $: upscalerListed = !restoring && Boolean(settings.task) && settings.task !== 'edit';
   $: upscalerModels = upscalerListed
-    ? libraryModelsForTask([...snapshot.catalog.models], settings.task, settings.content)
+    ? libraryModelsForTask([...snapshot.catalog.models], settings.task, settings.content).filter(
+        (model) =>
+          !focusedStudio || settings.task !== 'video' || studioVideoUpscaler(model.model_id),
+      )
     : [];
   $: upscalerModelsWithSoon = upscalerListed
     ? libraryModelsForTask(
@@ -1052,6 +1059,9 @@
         undefined,
         'upscale',
         true,
+      ).filter(
+        (model) =>
+          !focusedStudio || settings.task !== 'video' || studioVideoUpscaler(model.model_id),
       )
     : [];
   $: photoBundleList =
@@ -1088,12 +1098,14 @@
   $: presetKind = (
     activeQuality === 'quick' || activeQuality === 'best' ? activeQuality : 'best'
   ) as 'quick' | 'best';
-  $: preferredPhotoBundle = choosePhotoBundleForPreset(
-    availablePhotoBundles,
-    presetKind,
-    presetDevice,
-    snapshot.capabilities.system_ram_total,
-  );
+  $: preferredPhotoBundle = focusedStudio
+    ? availablePhotoBundles.find((bundle) => bundle.model_id === STUDIO_RECOVER)
+    : choosePhotoBundleForPreset(
+        availablePhotoBundles,
+        presetKind,
+        presetDevice,
+        snapshot.capabilities.system_ram_total,
+      );
   $: creativeUnavailableReason =
     photoBundleList.length > 0 && !preferredPhotoBundle
       ? (photoModelUnavailable(
@@ -1117,7 +1129,9 @@
       ? videoUnavailableSummary(videoBundleList, videoAvailable, settings.device_id, $t)
       : '';
   $: methodOffered =
-    settings.task === 'video' ? videoBundleList.length > 0 : photoBundleList.length > 0;
+    settings.task === 'video'
+      ? !focusedStudio && videoBundleList.length > 0
+      : photoBundleList.length > 0;
   $: methodIsGenerative =
     settings.task === 'video' ? usingTemporalVideo : Boolean(chosenPhotoModel);
   $: nativeUpscaleScale =
@@ -1736,60 +1750,61 @@
       aria-label={$t('enhance.panel.processingSettingsAria')}
     >
       <section class="control-section top-section">
-        <div class="panel-row">
-          <div class="panel-key">
-            <span class="panel-label">{$t('enhance.panel.task.label')}</span><HelpTip
-              label={$t('enhance.panel.task.label')}
-              text={taskTip}
-            />
-          </div>
-          <div
-            class="seg-inline task-switch"
-            role="radiogroup"
-            aria-label={$t('enhance.panel.task.label')}
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={Boolean(settings.task) && settings.task !== 'edit'}
-              tabindex={settings.task === 'edit' ? -1 : 0}
-              class:active={Boolean(settings.task) && settings.task !== 'edit'}
-              on:keydown={radioGroupKeydown}
-              on:click={() => {
-                // A video has this one task; pressing it again must not reset the setup.
-                if (settings.task !== 'video')
-                  setTask(
-                    settings.output_scale === 1 &&
-                      !photoModelRunsAt1x(photoModel(snapshot, settings.selected_model_id))
-                      ? 'denoise'
-                      : 'upscale',
-                  );
-              }}
+        {#if !focusedStudio}<div class="panel-row">
+            <div class="panel-key">
+              <span class="panel-label">{$t('enhance.panel.task.label')}</span><HelpTip
+                label={$t('enhance.panel.task.label')}
+                text={taskTip}
+              />
+            </div>
+            <div
+              class="seg-inline task-switch"
+              role="radiogroup"
+              aria-label={$t('enhance.panel.task.label')}
             >
-              {$t('enhance.panel.task.upscaleAndRestore')}
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={settings.task === 'edit'}
-              tabindex={settings.task === 'edit' ? 0 : -1}
-              disabled={selectedMedia?.kind === 'video' || intelMacEdition || windowsArmEdition}
-              title={intelMacEdition
-                ? $t('common.notInIntelMacEdition')
-                : windowsArmEdition
-                  ? $t('common.notInWindowsArmEdition')
-                  : selectedMedia?.kind === 'video'
-                    ? $t('enhance.panel.task.editPhotosOnly')
-                    : undefined}
-              class:active={settings.task === 'edit'}
-              on:keydown={radioGroupKeydown}
-              on:click={() => setTask('edit')}
-            >
-              {$t('statusBar.action.edit')}
-            </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={Boolean(settings.task) && settings.task !== 'edit'}
+                tabindex={settings.task === 'edit' ? -1 : 0}
+                class:active={Boolean(settings.task) && settings.task !== 'edit'}
+                on:keydown={radioGroupKeydown}
+                on:click={() => {
+                  // A video has this one task; pressing it again must not reset the setup.
+                  if (settings.task !== 'video')
+                    setTask(
+                      settings.output_scale === 1 &&
+                        !photoModelRunsAt1x(photoModel(snapshot, settings.selected_model_id))
+                        ? 'denoise'
+                        : 'upscale',
+                    );
+                }}
+              >
+                {$t('enhance.panel.task.upscaleAndRestore')}
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={settings.task === 'edit'}
+                tabindex={settings.task === 'edit' ? 0 : -1}
+                disabled={selectedMedia?.kind === 'video' || intelMacEdition || windowsArmEdition}
+                title={intelMacEdition
+                  ? $t('common.notInIntelMacEdition')
+                  : windowsArmEdition
+                    ? $t('common.notInWindowsArmEdition')
+                    : selectedMedia?.kind === 'video'
+                      ? $t('enhance.panel.task.editPhotosOnly')
+                      : undefined}
+                class:active={settings.task === 'edit'}
+                on:keydown={radioGroupKeydown}
+                on:click={() => setTask('edit')}
+              >
+                {$t('statusBar.action.edit')}
+              </button>
+            </div>
           </div>
-        </div>
-        {#if expandOn}
+        {/if}
+        {#if !focusedStudio && expandOn}
           <div class="panel-row scope-row mode-row">
             <div class="panel-key">
               <span class="panel-label" id="edit-mode-label">
@@ -1861,7 +1876,7 @@
             </div>
           </div>
         {/if}
-        {#if settings.task && !expandModeOn}
+        {#if !focusedStudio && settings.task && !expandModeOn}
           <div
             class="recipe-bar"
             class:single={settings.task === 'edit' || !settings.suggestions || !diagnosisSupported}
@@ -2016,7 +2031,7 @@
                 </span>{/if}
             </div>
           </div>
-          {#if settings.suggestions && diagnosisSupported}<SuggestionRows
+          {#if !focusedStudio && settings.suggestions && diagnosisSupported}<SuggestionRows
               bind:this={suggestionRows}
               card={true}
               onSaveRecipe={onSaveCustomRecipe}
@@ -2293,7 +2308,9 @@
                     label={$t('enhance.fix.method')}
                     text={settings.task === 'video'
                       ? $t('enhance.panel.method.tipVideo')
-                      : $t('enhance.panel.method.tipPhoto', { model: 'Kandinsky ImageSR 2.0' })}
+                      : focusedStudio
+                        ? $t('studio.focus.recoverWarning')
+                        : $t('enhance.panel.method.tipPhoto', { model: 'Kandinsky ImageSR 2.0' })}
                   />
                 </div>
                 <div
@@ -2332,9 +2349,11 @@
                           models: 'FlashVSR v1.1 / SeedVR2',
                         })
                       : creativeUnavailableReason ||
-                        $t('enhance.panel.method.redrawPhotoTitle', {
-                          model: 'Kandinsky ImageSR 2.0',
-                        })}
+                        (focusedStudio
+                          ? $t('studio.focus.recoverWarning')
+                          : $t('enhance.panel.method.redrawPhotoTitle', {
+                              model: 'Kandinsky ImageSR 2.0',
+                            }))}
                     on:keydown={radioGroupKeydown}
                     on:click={() => {
                       if (setUpscaleMethod) setUpscaleMethod('generative');
@@ -2348,7 +2367,12 @@
                 </div>
               </div>
             {/if}
-            {#if !methodIsGenerative}
+            {#if focusedStudio && methodIsGenerative && chosenPhotoModel?.model_id === STUDIO_RECOVER}<p
+                class="settings-note"
+              >
+                {$t('studio.focus.recoverWarning')}
+              </p>{/if}
+            {#if !focusedStudio && !methodIsGenerative}
               {@const contentTitle = contentDisabledBySame
                 ? $t('enhance.panel.content.disabledSame')
                 : contentAuto && contentAutoReason
@@ -2408,7 +2432,7 @@
                 </div>
               </div>
             {/if}
-            {#if fitsStretchShown}
+            {#if !focusedStudio && fitsStretchShown}
               <div class="panel-row">
                 <div class="panel-key">
                   <span class="panel-label" id="stretch-label">
@@ -2725,7 +2749,7 @@
                       </span>{:else}{keepUnits(upscaleModelNote)}{/if}
                   </p>
                 {/if}
-                {#if patchLink === 'photo' && !usingTemporalVideo && !upscalerPick && primaryStage?.custom === undefined}
+                {#if !focusedStudio && patchLink === 'photo' && !usingTemporalVideo && !upscalerPick && primaryStage?.custom === undefined}
                   <p class="plan-note try-others">
                     <button
                       class="link-button"
@@ -2853,231 +2877,238 @@
 
           {#if !temporalHidesSteps}
             {#if settings.task === 'video'}
-              <section class="control-section" aria-label={$t('enhance.panel.motionAndTimingAria')}>
-                <div class="panel-head">
-                  <span class="panel-head-title">{$t('enhance.panel.motionAndTiming')}</span>
-                </div>
-                {#if scanShown}<div class="panel-row">
+              {#if !focusedStudio}<section
+                  class="control-section"
+                  aria-label={$t('enhance.panel.motionAndTimingAria')}
+                >
+                  <div class="panel-head">
+                    <span class="panel-head-title">{$t('enhance.panel.motionAndTiming')}</span>
+                  </div>
+                  {#if scanShown}<div class="panel-row">
+                      <div class="panel-key">
+                        <label class="panel-label" for="scan">
+                          {$t('enhance.panel.scan.label')}
+                        </label><HelpTip
+                          label={$t('enhance.panel.scan.label')}
+                          text={$t(
+                            scanFilmListed
+                              ? 'enhance.panel.scan.tipWithFilm'
+                              : 'enhance.panel.scan.tip',
+                          )}
+                        />
+                      </div>
+                      <select
+                        id="scan"
+                        title={scanTitle}
+                        value={scanSelected}
+                        on:change={(event) => setScan(event.currentTarget.value as ScanChoice)}
+                      >
+                        {#each scanChoices.filter((option) => option.group === '') as option}<option
+                            value={option.value}
+                            disabled={!scanSupported && option.value !== 'auto'}
+                          >
+                            {option.label}
+                          </option>{/each}<optgroup
+                          label={$t('enhance.panel.scan.fieldOrderGroup')}
+                        >
+                          {#each scanChoices.filter((option) => option.group === 'hand') as option}<option
+                              value={option.value}
+                              disabled={!scanSupported}
+                            >
+                              {option.label}
+                            </option>{/each}
+                        </optgroup>
+                      </select>
+                    </div>{/if}
+                  {#if deinterlacerShown}<div class="panel-row deinterlacer-row">
+                      <div class="panel-key">
+                        <span class="panel-label" id="deinterlacer-label">
+                          {$t('enhance.panel.deinterlacer')}
+                        </span><HelpTip
+                          label={$t('enhance.panel.deinterlacer')}
+                          text={stepModelTip('deinterlace', $t)}
+                        />
+                      </div>
+                      <div class="upscale-model-control">
+                        <Popover
+                          bind:open={deinterlacerOpen}
+                          label={$t('enhance.panel.deinterlacerOptionsAria')}
+                          triggerClass="fix-value upscale-model-trigger deinterlacer-trigger"
+                          triggerLabel={$t('enhance.panel.deinterlacerTriggerAria', {
+                            value: deinterlacerValue,
+                          })}
+                          triggerTitle={settingsLocked ? lockedTitle : deinterlacerValue}
+                          disabled={settingsLocked || !scanSupported}
+                          width={260}
+                          let:close
+                        >
+                          <svelte:fragment slot="trigger">
+                            <span class="fix-value-text">{deinterlacerValue}</span><svg
+                              class="pop-chevron"
+                              aria-hidden="true"
+                              xmlns="http://www.w3.org/2000/svg"
+                              width="12"
+                              height="12"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              stroke-width="2.25"
+                              stroke-linecap="round"
+                              stroke-linejoin="round"
+                            >
+                              <path d="m6 9 6 6 6-6" />
+                            </svg>
+                          </svelte:fragment>
+                          <div class="fix-pop-head">{$t('enhance.panel.deinterlacer')}</div>
+                          <StepModelSelect
+                            step={SCAN_STEP}
+                            models={snapshot.catalog.models}
+                            {settings}
+                            updateSettings={(patch) => {
+                              updateSettings(patch);
+                              close(true);
+                            }}
+                            label={$t('enhance.panel.deinterlacer')}
+                            tip={stepModelTip('deinterlace', $t)}
+                            showHead={false}
+                            disabled={settingsLocked || !scanSupported}
+                            device={activeDevice}
+                          />
+                        </Popover>
+                      </div>
+                    </div>{/if}
+                  <div class="panel-row">
                     <div class="panel-key">
-                      <label class="panel-label" for="scan">
-                        {$t('enhance.panel.scan.label')}
+                      <label class="panel-label" for="frame-rate">
+                        {$t('enhance.panel.frames.label')}
                       </label><HelpTip
-                        label={$t('enhance.panel.scan.label')}
+                        label={$t('enhance.panel.frames.label')}
                         text={$t(
-                          scanFilmListed
-                            ? 'enhance.panel.scan.tipWithFilm'
-                            : 'enhance.panel.scan.tip',
+                          slowSupported
+                            ? 'enhance.panel.frames.tipWithSlow'
+                            : 'enhance.panel.frames.tipBase',
+                          { model: 'RIFE' },
                         )}
                       />
                     </div>
                     <select
-                      id="scan"
-                      title={scanTitle}
-                      value={scanSelected}
-                      on:change={(event) => setScan(event.currentTarget.value as ScanChoice)}
-                    >
-                      {#each scanChoices.filter((option) => option.group === '') as option}<option
-                          value={option.value}
-                          disabled={!scanSupported && option.value !== 'auto'}
-                        >
-                          {option.label}
-                        </option>{/each}<optgroup label={$t('enhance.panel.scan.fieldOrderGroup')}>
-                        {#each scanChoices.filter((option) => option.group === 'hand') as option}<option
-                            value={option.value}
-                            disabled={!scanSupported}
-                          >
-                            {option.label}
-                          </option>{/each}
-                      </optgroup>
-                    </select>
-                  </div>{/if}
-                {#if deinterlacerShown}<div class="panel-row deinterlacer-row">
-                    <div class="panel-key">
-                      <span class="panel-label" id="deinterlacer-label">
-                        {$t('enhance.panel.deinterlacer')}
-                      </span><HelpTip
-                        label={$t('enhance.panel.deinterlacer')}
-                        text={stepModelTip('deinterlace', $t)}
-                      />
-                    </div>
-                    <div class="upscale-model-control">
-                      <Popover
-                        bind:open={deinterlacerOpen}
-                        label={$t('enhance.panel.deinterlacerOptionsAria')}
-                        triggerClass="fix-value upscale-model-trigger deinterlacer-trigger"
-                        triggerLabel={$t('enhance.panel.deinterlacerTriggerAria', {
-                          value: deinterlacerValue,
-                        })}
-                        triggerTitle={settingsLocked ? lockedTitle : deinterlacerValue}
-                        disabled={settingsLocked || !scanSupported}
-                        width={260}
-                        let:close
-                      >
-                        <svelte:fragment slot="trigger">
-                          <span class="fix-value-text">{deinterlacerValue}</span><svg
-                            class="pop-chevron"
-                            aria-hidden="true"
-                            xmlns="http://www.w3.org/2000/svg"
-                            width="12"
-                            height="12"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            stroke-width="2.25"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                          >
-                            <path d="m6 9 6 6 6-6" />
-                          </svg>
-                        </svelte:fragment>
-                        <div class="fix-pop-head">{$t('enhance.panel.deinterlacer')}</div>
-                        <StepModelSelect
-                          step={SCAN_STEP}
-                          models={snapshot.catalog.models}
-                          {settings}
-                          updateSettings={(patch) => {
-                            updateSettings(patch);
-                            close(true);
-                          }}
-                          label={$t('enhance.panel.deinterlacer')}
-                          tip={stepModelTip('deinterlace', $t)}
-                          showHead={false}
-                          disabled={settingsLocked || !scanSupported}
-                          device={activeDevice}
-                        />
-                      </Popover>
-                    </div>
-                  </div>{/if}
-                <div class="panel-row">
-                  <div class="panel-key">
-                    <label class="panel-label" for="frame-rate">
-                      {$t('enhance.panel.frames.label')}
-                    </label><HelpTip
-                      label={$t('enhance.panel.frames.label')}
-                      text={$t(
-                        slowSupported
-                          ? 'enhance.panel.frames.tipWithSlow'
-                          : 'enhance.panel.frames.tipBase',
-                        { model: 'RIFE' },
-                      )}
-                    />
-                  </div>
-                  <select
-                    id="frame-rate"
-                    disabled={hasOwnSettings || preservingHdr || !interpolationSupported}
-                    title={hasOwnSettings
-                      ? sharedScopeTitle
-                      : preservingHdr
-                        ? $t('enhance.finish.hdrPreservedReason')
-                        : !interpolationSupported
-                          ? $t('enhance.panel.frames.engineUnsupported')
-                          : highDepth
-                            ? highDepthReason
-                            : undefined}
-                    value={(settings.video_interpolation ?? 'off') === 'off'
-                      ? 'off'
-                      : slowMotion
-                        ? `slow:${settings.video_interpolation}`
-                        : `${settings.video_interpolation}:${settings.video_interpolation_order ?? 'after_upscale'}`}
-                    on:change={(event) => {
-                      const [target, order] = event.currentTarget.value.split(':');
-                      if (target === 'slow') {
+                      id="frame-rate"
+                      disabled={hasOwnSettings || preservingHdr || !interpolationSupported}
+                      title={hasOwnSettings
+                        ? sharedScopeTitle
+                        : preservingHdr
+                          ? $t('enhance.finish.hdrPreservedReason')
+                          : !interpolationSupported
+                            ? $t('enhance.panel.frames.engineUnsupported')
+                            : highDepth
+                              ? highDepthReason
+                              : undefined}
+                      value={(settings.video_interpolation ?? 'off') === 'off'
+                        ? 'off'
+                        : slowMotion
+                          ? `slow:${settings.video_interpolation}`
+                          : `${settings.video_interpolation}:${settings.video_interpolation_order ?? 'after_upscale'}`}
+                      on:change={(event) => {
+                        const [target, order] = event.currentTarget.value.split(':');
+                        if (target === 'slow') {
+                          updateSettings({
+                            video_interpolation: order as InterpolationTarget,
+                            video_interpolation_order: 'after_upscale',
+                            video_slow_motion: true,
+                          });
+                          return;
+                        }
                         updateSettings({
-                          video_interpolation: order as InterpolationTarget,
-                          video_interpolation_order: 'after_upscale',
-                          video_slow_motion: true,
+                          video_interpolation: target as InterpolationTarget,
+                          video_interpolation_order: (order ||
+                            settings.video_interpolation_order ||
+                            'after_upscale') as InterpolationOrder,
+                          video_slow_motion: false,
                         });
-                        return;
-                      }
-                      updateSettings({
-                        video_interpolation: target as InterpolationTarget,
-                        video_interpolation_order: (order ||
-                          settings.video_interpolation_order ||
-                          'after_upscale') as InterpolationOrder,
-                        video_slow_motion: false,
-                      });
-                    }}
-                  >
-                    <option value="off">
-                      {$t('modelExample.original')}
-                    </option>{#each ['after_upscale', 'before_upscale'] as order}<optgroup
-                        label={order === 'after_upscale'
-                          ? $t('enhance.panel.frames.addAfterGroup')
-                          : $t('enhance.panel.frames.addBeforeGroup')}
-                      >
-                        {#each ['x2', 'x4', 'fps60', 'fps120'] as target}{@const fLabel =
-                            frameLabel(
-                              target as Exclude<InterpolationTarget, 'off'>,
-                              baseFps,
-                            )}<option value={`${target}:${order}`} disabled={highDepth}>
-                            {order === 'before_upscale'
-                              ? $t('enhance.panel.frames.beforeUpscalingSuffix', { label: fLabel })
-                              : fLabel}
-                          </option>{/each}
-                      </optgroup>{/each}{#if slowSupported || slowMotion}<optgroup
-                        label={$t('enhance.panel.frames.slowMotionGroup')}
-                      >
-                        {#each [2, 4].filter((factor) => slowSupported || settings.video_interpolation === `x${factor}`) as factor}<option
-                            value={`slow:x${factor}`}
-                            disabled={!slowSupported || highDepth}
-                          >
-                            {slowLabel(factor as 2 | 4, $t)}
-                          </option>{/each}
-                      </optgroup>{/if}
-                  </select>
-                </div>
-                <FixList
-                  {preservingHdr}
-                  {hasOwnSettings}
-                  {sharedScopeTitle}
-                  onlyIds={MOTION_FIX_IDS}
-                  hideHead={true}
-                  showAll={true}
-                  heading={$t('enhance.panel.motionAndTiming')}
-                  {settings}
-                  mediaKind="video"
-                  features={snapshot.engine?.features ?? []}
-                  {highDepth}
-                  {highDepthReason}
-                  {plan}
-                  models={snapshot.catalog.models}
-                  {downloadMap}
-                  {settingsLocked}
-                  {activeDevice}
-                  devices={snapshot.capabilities.devices}
-                  capabilities={snapshot.capabilities}
-                  stepModels={snapshot.edit.step_models ?? []}
-                  {openLibrary}
-                  {toggleFix}
-                  {seeFixOnPhoto}
-                  {previewStepParams}
-                  {showCropGuide}
-                  mediaFacts={repairFacts}
-                  repairDownload={downloads.stages.some((stage) => stage.kind === 'repair')}
-                  {paintRepair}
-                  {removeFacts}
-                  {paintRemove}
-                  areas={areaFacts}
-                  paintClosed={paintClosedHere}
-                  {paintArea}
-                  {clearArea}
-                  {radioGroupKeydown}
-                  {patchLink}
-                  {updateSettings}
-                  {changedPicks}
-                  {qualityName}
-                  {pickFixModel}
-                  presetFixModel={(fix, quality) =>
-                    chooseFixModel(
-                      snapshot,
-                      fix,
-                      quality,
-                      settings.preset_pins,
-                      presetDevice,
-                      settings.content,
-                    )?.model_id}
-                />
-              </section>
+                      }}
+                    >
+                      <option value="off">
+                        {$t('modelExample.original')}
+                      </option>{#each ['after_upscale', 'before_upscale'] as order}<optgroup
+                          label={order === 'after_upscale'
+                            ? $t('enhance.panel.frames.addAfterGroup')
+                            : $t('enhance.panel.frames.addBeforeGroup')}
+                        >
+                          {#each ['x2', 'x4', 'fps60', 'fps120'] as target}{@const fLabel =
+                              frameLabel(
+                                target as Exclude<InterpolationTarget, 'off'>,
+                                baseFps,
+                              )}<option value={`${target}:${order}`} disabled={highDepth}>
+                              {order === 'before_upscale'
+                                ? $t('enhance.panel.frames.beforeUpscalingSuffix', {
+                                    label: fLabel,
+                                  })
+                                : fLabel}
+                            </option>{/each}
+                        </optgroup>{/each}{#if slowSupported || slowMotion}<optgroup
+                          label={$t('enhance.panel.frames.slowMotionGroup')}
+                        >
+                          {#each [2, 4].filter((factor) => slowSupported || settings.video_interpolation === `x${factor}`) as factor}<option
+                              value={`slow:x${factor}`}
+                              disabled={!slowSupported || highDepth}
+                            >
+                              {slowLabel(factor as 2 | 4, $t)}
+                            </option>{/each}
+                        </optgroup>{/if}
+                    </select>
+                  </div>
+                  <FixList
+                    {preservingHdr}
+                    {hasOwnSettings}
+                    {sharedScopeTitle}
+                    onlyIds={MOTION_FIX_IDS}
+                    hideHead={true}
+                    showAll={true}
+                    heading={$t('enhance.panel.motionAndTiming')}
+                    {settings}
+                    mediaKind="video"
+                    features={snapshot.engine?.features ?? []}
+                    {highDepth}
+                    {highDepthReason}
+                    {plan}
+                    models={snapshot.catalog.models}
+                    {downloadMap}
+                    {settingsLocked}
+                    {activeDevice}
+                    devices={snapshot.capabilities.devices}
+                    capabilities={snapshot.capabilities}
+                    stepModels={snapshot.edit.step_models ?? []}
+                    {openLibrary}
+                    {toggleFix}
+                    {seeFixOnPhoto}
+                    {previewStepParams}
+                    {showCropGuide}
+                    mediaFacts={repairFacts}
+                    repairDownload={downloads.stages.some((stage) => stage.kind === 'repair')}
+                    {paintRepair}
+                    {removeFacts}
+                    {paintRemove}
+                    areas={areaFacts}
+                    paintClosed={paintClosedHere}
+                    {paintArea}
+                    {clearArea}
+                    {radioGroupKeydown}
+                    {patchLink}
+                    {updateSettings}
+                    {changedPicks}
+                    {qualityName}
+                    {pickFixModel}
+                    presetFixModel={(fix, quality) =>
+                      chooseFixModel(
+                        snapshot,
+                        fix,
+                        quality,
+                        settings.preset_pins,
+                        presetDevice,
+                        settings.content,
+                      )?.model_id}
+                  />
+                </section>{/if}
               <section
                 class="control-section"
                 aria-label={$t('enhance.panel.cleanUpAndDetailAria')}
@@ -3086,7 +3117,7 @@
                   {preservingHdr}
                   {hasOwnSettings}
                   {sharedScopeTitle}
-                  excludeIds={VIDEO_CLEANUP_EXCLUDE}
+                  excludeIds={focusedStudio ? AUDIO_FIX_IDS : VIDEO_CLEANUP_EXCLUDE}
                   heading={$t('enhance.panel.cleanUpAndDetail')}
                   showAll={true}
                   {settings}
@@ -3161,44 +3192,44 @@
                   {activeDevice}
                   bind:moreOpen={moreFinishOpen}
                 />
-                <FixList
-                  {preservingHdr}
-                  {hasOwnSettings}
-                  {sharedScopeTitle}
-                  onlyIds={AUDIO_FIX_IDS}
-                  hideHead={true}
-                  showAll={true}
-                  heading={$t('modelLibrary.group.audio')}
-                  {settings}
-                  mediaKind="video"
-                  features={snapshot.engine?.features ?? []}
-                  {highDepth}
-                  {highDepthReason}
-                  {plan}
-                  models={snapshot.catalog.models}
-                  {downloadMap}
-                  {settingsLocked}
-                  {activeDevice}
-                  devices={snapshot.capabilities.devices}
-                  capabilities={snapshot.capabilities}
-                  stepModels={snapshot.edit.step_models ?? []}
-                  {audioDisabled}
-                  {slowMotion}
-                  {audioModels}
-                  {selectedAudioModel}
-                  audioWarning={selectedMedia?.audio_warning ?? ''}
-                  {openLibrary}
-                  {toggleFix}
-                  {seeFixOnPhoto}
-                  {previewStepParams}
-                  {showCropGuide}
-                  {radioGroupKeydown}
-                  {patchLink}
-                  {updateSettings}
-                  {changedPicks}
-                  {qualityName}
-                  {pickFixModel}
-                />
+                {#if !focusedStudio}<FixList
+                    {preservingHdr}
+                    {hasOwnSettings}
+                    {sharedScopeTitle}
+                    onlyIds={AUDIO_FIX_IDS}
+                    hideHead={true}
+                    showAll={true}
+                    heading={$t('modelLibrary.group.audio')}
+                    {settings}
+                    mediaKind="video"
+                    features={snapshot.engine?.features ?? []}
+                    {highDepth}
+                    {highDepthReason}
+                    {plan}
+                    models={snapshot.catalog.models}
+                    {downloadMap}
+                    {settingsLocked}
+                    {activeDevice}
+                    devices={snapshot.capabilities.devices}
+                    capabilities={snapshot.capabilities}
+                    stepModels={snapshot.edit.step_models ?? []}
+                    {audioDisabled}
+                    {slowMotion}
+                    {audioModels}
+                    {selectedAudioModel}
+                    audioWarning={selectedMedia?.audio_warning ?? ''}
+                    {openLibrary}
+                    {toggleFix}
+                    {seeFixOnPhoto}
+                    {previewStepParams}
+                    {showCropGuide}
+                    {radioGroupKeydown}
+                    {patchLink}
+                    {updateSettings}
+                    {changedPicks}
+                    {qualityName}
+                    {pickFixModel}
+                  />{/if}
               </section>
             {:else}
               <section class="control-section" aria-label={$t('enhance.panel.cleanUp')}>
@@ -3811,7 +3842,7 @@
         />
       {:else if disabledStartReason && !hasNothingToRun && !removeGenerativeNote && !removeWholeNote && !formatWarning && !(usingTemporalVideo && temporalUnavailableReason) && !photoModelReason && !(settings.task === 'video' && selectedMedia?.hdr_format && preservingHdr && !hdrModelCompatible) && !(!fixPlanSupported && snapshot.engine) && !editNote && !expandNeedsModel}
         <InlineMessage tone="warning" class="inline-warning" message={disabledStartReason} />
-      {/if}{#if settings.task !== 'edit' && planState.status !== 'error'}
+      {/if}{#if !focusedStudio && settings.task !== 'edit' && planState.status !== 'error'}
         <Popover
           bind:open={planOpen}
           placement="sheet"

@@ -514,12 +514,30 @@ fn v4_score_seconds(devices: &[crate::types::DeviceInfo]) -> f64 {
 pub fn benchmark_plan(
     state: tauri::State<'_, std::sync::Arc<AppState>>,
 ) -> AppResult<BenchmarkPlan> {
-    let catalog = lock(&state.catalog)?.clone();
+    let policy = crate::studio_policy::ModelPolicy::for_state(&state)?;
+    let catalog = policy.catalog(&state)?;
     let capabilities = lock(&state.capabilities)?.clone();
     let is_v4 = lock(&state.engine)?
         .as_ref()
         .is_some_and(|e| e.features.iter().any(|f| f == "benchmark_v4"));
     let neural = capabilities.devices.iter().any(|d| d.neural_engine);
+    if policy.compact() {
+        return Ok(BenchmarkPlan {
+            score: Estimate::rough(
+                "benchmark",
+                if is_v4 {
+                    v4_score_seconds(&capabilities.devices)
+                } else {
+                    190.0
+                },
+            ),
+            model_speeds: ModelSpeedPlan {
+                models: 0,
+                estimate: Estimate::rough("model_speeds", 0.0),
+            },
+            kandinsky: None,
+        });
+    }
     if is_v4 {
         let mut profiles: std::collections::BTreeMap<&str, bool> =
             std::collections::BTreeMap::new();
@@ -597,7 +615,7 @@ pub fn speed_rows(
     state: tauri::State<'_, std::sync::Arc<AppState>>,
     device: Option<String>,
 ) -> AppResult<Vec<SpeedDisplayRow>> {
-    let catalog = lock(&state.catalog)?.clone();
+    let catalog = crate::studio_policy::ModelPolicy::for_state(&state)?.catalog(&state)?;
     let capabilities = lock(&state.capabilities)?.clone();
     let benchmark = lock(&state.runtime)?.benchmark.clone();
     let mut devices: Vec<_> = capabilities

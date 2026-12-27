@@ -117,6 +117,10 @@ pub fn load_at_start(paths: &AppPaths) -> (UiSettings, Vec<Recipe>, Option<Strin
 /// Studio keeps its own processing directory and publishes only by copying on Save.
 /// Missing field in a migrated profile must not reuse an old automatic output folder.
 pub(crate) fn apply_studio_defaults(paths: &AppPaths, settings: &mut UiSettings) {
+    if crate::studio_build() {
+        settings.studio_advanced_models.get_or_insert(false);
+        crate::studio_policy::ModelPolicy::for_settings(settings).normalize_settings(settings);
+    }
     settings.output_directory = paths.default_output.to_string_lossy().into_owned();
     settings.output_location = Some(crate::types::OutputLocation::Folder);
     settings.open_output_on_finish = false;

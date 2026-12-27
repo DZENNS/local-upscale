@@ -1,4 +1,10 @@
 <script lang="ts">
+  import {
+    studioVideoUpscaler,
+    studioFocused,
+    STUDIO_RECOVER,
+    STUDIO_LIVE,
+  } from './lib/studioFocus';
   import DetailsDialog from './DetailsDialog.svelte';
   import PhotoAdjustments from './PhotoAdjustments.svelte';
   import { type Adjustments } from './lib/photoAdjustments';
@@ -1747,6 +1753,7 @@
   );
   $: settings = effectiveSettings(sharedSettings, selectedMedia);
   $: studioManualSave = typeof settings.studio_save_directory === 'string';
+  $: focusedStudio = studioFocused(settings);
   // The worker owns live edit admission. Keep a blocked preference available for review.
   let editPreviews: EditMemoryPreview[] = [];
   let editCheckState: 'checking' | 'ready' | 'unknown' = 'checking';
@@ -6499,6 +6506,7 @@
     selectedMedia.probe_status === 'ready' &&
     !workLocked &&
     settings.suggestions &&
+    !focusedStudio &&
     settings.auto_recipe_on_open &&
     settings.task &&
     settings.task !== 'edit' &&
@@ -7388,6 +7396,23 @@
     sessionChoice = {};
   }
 
+  async function changeStudioAdvanced(enabled: boolean): Promise<void> {
+    if (!studioManualSave || refusedWhileLocked()) return;
+    clearActionError();
+    try {
+      await settleSettingsForDestination();
+      const next = { ...snapshot.settings, studio_advanced_models: enabled };
+      if (api.isTauri()) {
+        await api.saveSettings(next);
+        await refresh();
+      } else {
+        snapshot = { ...snapshot, settings: next };
+      }
+    } catch (error) {
+      reportError($t('app.error.saveSettings'), error);
+    }
+  }
+
   /** Settings: a new default also replaces the session choice for that setting. */
   function updateDefaults(patch: Partial<UiSettings>): void {
     let next = { ...sessionChoice };
@@ -7532,6 +7557,7 @@
     enlarge?: { scale: number; modelId: string },
     options: SettingsUpdateOptions = {},
   ): void {
+    if (focusedStudio && task === 'edit') return;
     if (selectedMedia && (task === 'video') !== (selectedMedia.kind === 'video')) return;
     upscalerBeforeSameSize = '';
     if (task !== 'video') lastImageTask = task;
@@ -8334,6 +8360,7 @@
   }
 
   async function chooseCustomModel(): Promise<void> {
+    if (focusedStudio) return;
     clearActionError();
     const path = await api.chooseCustomModel().catch((error) => {
       reportError($t('app.error.chooseModel'), error);
@@ -8359,7 +8386,7 @@
   }
 
   function useVideoModelForJob(model: CatalogVideoModel | undefined): void {
-    if (!model) return;
+    if (!model || (focusedStudio && model.model_id !== STUDIO_LIVE)) return;
     const presetKind = qualitySlot(activeQuality);
     const presetBundle = chooseVideoBundleForPreset(
       availableVideoBundlesForDevice(),
@@ -8391,7 +8418,7 @@
 
   /** Kandinsky ImageSR for this job: an upscale model of a photo, Same size included. */
   function usePhotoModelForJob(model: CatalogVideoModel | undefined): void {
-    if (!model) return;
+    if (!model || (focusedStudio && model.model_id !== STUDIO_RECOVER)) return;
     const presetKind = qualitySlot(activeQuality);
     const presetBundle = choosePhotoBundleForPreset(
       availablePhotoBundlesForDevice(),
@@ -8417,7 +8444,13 @@
 
   /** Switch Upscale Method between classical faithful/frame-by-frame and Redraw · AI / Video AI. */
   function setUpscaleMethod(method: 'faithful' | 'generative', preserveSize = false): void {
-    if (refusedWhileLocked() || !settings.task || settings.task === 'edit') return;
+    if (
+      (focusedStudio && method === 'generative' && settings.task === 'video') ||
+      refusedWhileLocked() ||
+      !settings.task ||
+      settings.task === 'edit'
+    )
+      return;
     const targetQuality = qualitySlot(activeQuality);
     if (method === 'generative') {
       const inRedraw =
@@ -8453,18 +8486,20 @@
         termsAccepted = {};
         return;
       }
-      const bundle = choosePhotoBundleForPreset(
-        availablePhotoBundlesForDevice(),
-        targetQuality,
-        presetDevice,
-        snapshot.capabilities.system_ram_total,
-      );
+      const bundle = focusedStudio
+        ? availablePhotoBundlesForDevice().find((item) => item.model_id === STUDIO_RECOVER)
+        : choosePhotoBundleForPreset(
+            availablePhotoBundlesForDevice(),
+            targetQuality,
+            presetDevice,
+            snapshot.capabilities.system_ram_total,
+          );
       if (!bundle) return;
       if (
         !applyEnhance({
           selected_model_id: bundle.model_id,
           task: 'upscale',
-          quality: targetQuality,
+          quality: focusedStudio ? 'custom' : targetQuality,
           allow_unsafe_pickle_model: false,
           output_scale: restoring ? 1 : Math.min(4, Math.max(1, settings.output_scale)),
         })
@@ -8507,6 +8542,12 @@
   }
 
   function selectPrimaryModel(modelId: string): void {
+    if (
+      focusedStudio &&
+      (modelId === '__custom__' ||
+        (settings.task === 'video' && !restoring && !studioVideoUpscaler(modelId)))
+    )
+      return;
     const model = snapshot.catalog.models.find((candidate) => candidate.model_id === modelId);
     if (restoring && model) {
       const fix = fixesOf(model).find(
@@ -10803,7 +10844,7 @@
   );
 
   function applyRecipe(recipe: Recipe): boolean {
-    if (refusedWhileLocked()) return false;
+    if (focusedStudio || refusedWhileLocked()) return false;
     if (selectedMedia && (recipe.task === 'video') !== (selectedMedia.kind === 'video')) {
       reportError($t('app.error.recipeMismatchTitle'), '', {
         message: $t(
@@ -10855,7 +10896,7 @@
   }
 
   function applyWorkflow(workflow: Workflow): boolean {
-    if (refusedWhileLocked()) return false;
+    if (focusedStudio || refusedWhileLocked()) return false;
     if (selectedMedia && (workflow.media === 'video') !== (selectedMedia.kind === 'video')) {
       reportError($t('app.error.workflowMismatchTitle'), '', {
         message: $t(
@@ -12012,12 +12053,14 @@
   let recipesLibraryGroup: 'recommended' | undefined;
 
   function openRecipesLibrary(): void {
+    if (focusedStudio) return;
     recipesLibraryGroup = undefined;
     recipesLibraryOpen = true;
     ensureRecipesLibrary();
   }
 
   function openWorkflows(): void {
+    if (focusedStudio) return;
     recipesLibraryGroup = 'recommended';
     recipesLibraryOpen = true;
     ensureRecipesLibrary();
@@ -12939,7 +12982,7 @@
           compactHidden={page !== 'preview'}
           addFiles={() => void addFiles()}
           addFolder={() => void addFolder()}
-          {openWorkflows}
+          openWorkflows={focusedStudio ? undefined : openWorkflows}
           {openWhatsNew}
           dropping={filesDragging && !(canDropEditReference && droppingOverComposer)}
           {sectionOffered}
@@ -13195,6 +13238,7 @@
     setPreference={(name, value) => setPreference(name, value)}
     updateSettings={updateDefaults}
     chooseStudioSaveFolder={chooseOutput}
+    setStudioAdvanced={changeStudioAdvanced}
     {chooseModelFolder}
     {resetModelFolder}
     clearCache={askClearCache}

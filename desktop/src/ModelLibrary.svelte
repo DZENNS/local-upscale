@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { studioFocused, studioVideoUpscaler } from './lib/studioFocus';
   import { backendDetail } from './lib/backendText';
   import { isIntelMacEdition } from './lib/buildEdition';
   import Progress from './Progress.svelte';
@@ -806,6 +807,12 @@
       context.content,
       context.fix,
       context.videoTask,
+    ).filter(
+      (model) =>
+        !studioFocused(settings) ||
+        context.task !== 'video' ||
+        context.videoTask === 'denoise' ||
+        studioVideoUpscaler(model.model_id),
     );
   })();
   // Installed models for this job first; the rest say why they cannot join.
@@ -905,6 +912,7 @@
   );
   $: listedBundleFamilies = groupVideoFamilies(listedBundles);
   $: jobBundleFamilies = groupVideoFamilies(jobBundles);
+  $: focusedStudio = studioFocused(settings);
   $: groups = [
     ...(context.slot !== 'browse' &&
     context.slot !== 'edit' &&
@@ -987,7 +995,14 @@
     ...(context.slot === 'fix'
       ? []
       : [{ id: 'own' as GroupId, label: $t('modelLibrary.own.label'), count: 0 }]),
-  ];
+  ].filter(
+    (item) =>
+      !focusedStudio ||
+      (['job', 'photos', 'fix', 'video', 'installed'].includes(item.id) &&
+        (item.count > 0 || item.id === 'installed' || item.id === 'photos')),
+  );
+  $: if (focusedStudio && !groups.some((item) => item.id === group))
+    group = groups[0]?.id ?? 'photos';
   $: rows = ((): CatalogModel[] => {
     switch (group) {
       case 'job':

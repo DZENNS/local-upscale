@@ -118,9 +118,11 @@ pub const LIVE_LABS_FEATURE: &str = "video_live_ane_labs";
 /// The catalog as the window sees it: Live ×2 (Labs) only while the user's switch is on, or
 /// once it is installed (so it can still be read about and removed).
 pub fn catalog_for_window(
-    mut catalog: CatalogManifest,
+    catalog: CatalogManifest,
     settings: &crate::types::UiSettings,
 ) -> CatalogManifest {
+    let mut catalog =
+        crate::studio_policy::ModelPolicy::for_settings(settings).filter_catalog(catalog);
     if !settings.live_video {
         catalog
             .video_models

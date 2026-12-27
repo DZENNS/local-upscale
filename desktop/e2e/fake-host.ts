@@ -3010,9 +3010,48 @@ function hostScript(scenario: Scenario): void {
         emit('state-changed', null);
         return null;
       case 'bootstrap':
-      case 'get_snapshot':
+      case 'get_snapshot': {
         refreshAutopilot();
-        return structuredClone(snapshot);
+        const result = structuredClone(snapshot);
+        if (
+          typeof result.settings.studio_save_directory === 'string' &&
+          result.settings.studio_advanced_models !== true
+        ) {
+          const ids = [
+            'hat_l_x4_imagenet',
+            'localsr_quick_x4_v1',
+            'localsr_best_x4_v1',
+            'winky_v2_fast_x4',
+            'winky_v2_detailed_x4',
+            'fbcnn_color',
+            'scunet_color_real_psnr',
+            'nafnet_gopro_deblur',
+            'cidnet_lowlight',
+            'localsr_faces_x1',
+            'migan',
+          ];
+          result.catalog.models = result.catalog.models.filter((model: Json) =>
+            ids.includes(model.model_id),
+          );
+          result.catalog.photo_models = (result.catalog.photo_models ?? []).filter(
+            (model: Json) => model.model_id === 'seedvr2_recover_3b_q4',
+          );
+          result.catalog.video_models = result.catalog.video_models.filter(
+            (model: Json) => model.model_id === 'localsr_live_x2_v1',
+          );
+          result.catalog.step_downloads = (result.catalog.step_downloads ?? []).filter(
+            (model: Json) => model.model_id === 'face_landmarker_bundle',
+          );
+          result.catalog.interpolation_models = [];
+          result.catalog.audio_models = [];
+          result.edit.models = [];
+          result.edit.addons = [];
+          result.edit.step_models = (result.edit.step_models ?? []).filter(
+            (model: Json) => model.model_id === 'windowseat_q2',
+          );
+        }
+        return result;
+      }
       case 'list_crash_reports':
         return snapshot.settings.crash_reports ? structuredClone(crashReports) : [];
       case 'delete_crash_report':

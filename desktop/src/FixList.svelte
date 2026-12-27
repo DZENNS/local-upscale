@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { studioFocused, studioFixAllowed } from './lib/studioFocus';
   import { backendDetail } from './lib/backendText';
   import { onDestroy, tick } from 'svelte';
   import AmountSlider from './AmountSlider.svelte';
@@ -272,6 +273,7 @@
   );
   $: rows = allRows.filter(
     (row) =>
+      (!studioFocused(settings) || studioFixAllowed(mediaKind, row.id)) &&
       (row.id !== RAW_DENOISE_STEP || rawInput) &&
       (!onlyIds || onlyIds.includes(row.id)) &&
       (!excludeIds || !excludeIds.includes(row.id)),
@@ -700,7 +702,7 @@
       return `${base} ${tr('enhance.fix.notAvailableBecauseNeeds', { where: lowNeed.where, need: lowNeed.need })}`;
     }
     if (row.id === DEREFLECT_STEP) {
-      return `${base} ${
+      return `${base} ${studioFocused(settings) ? tr('studio.focus.reflectionWarning') + ' ' : ''}${
         reflectionFits
           ? reflectionDevice?.id === 'mps'
             ? tr('enhance.fix.dereflect.speedMac')

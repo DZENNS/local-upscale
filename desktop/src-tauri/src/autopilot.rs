@@ -620,6 +620,7 @@ fn running_job_device(state: &AppState) -> AppResult<Option<String>> {
 }
 
 pub(crate) fn request_checked(state: &AppState, media_id: &str) -> AppResult<()> {
+    crate::studio_policy::ModelPolicy::for_state(state)?.require_advanced()?;
     if !lock(&state.settings)?.suggestions {
         return Err(AppError::Validation(SWITCHED_OFF.into()));
     }
@@ -2988,7 +2989,8 @@ fn status_with_identity(
     media: &[MediaItem],
     busy: bool,
 ) -> Option<(AutopilotPlan, Option<FileIdentity>)> {
-    if !settings.suggestions {
+    if crate::studio_policy::ModelPolicy::for_settings(settings).compact() || !settings.suggestions
+    {
         return None;
     }
     let selected: Vec<&MediaItem> = media.iter().filter(|item| item.selected).collect();
@@ -4131,6 +4133,7 @@ pub(crate) fn use_checked_with_offers(
 
 pub(crate) fn undo_checked(state: &AppState) -> AppResult<()> {
     crate::updates::ensure_not_installing(state)?;
+    crate::studio_policy::ModelPolicy::for_state(state)?.require_advanced()?;
     // Also while a job runs (EQ H-5): queued requests do not read the settings again.
     let _scheduler = lock(&state.scheduler)?;
     let _io = lock(&state.settings_io)?;

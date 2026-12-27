@@ -1358,6 +1358,8 @@ describe('Examples', () => {
       'seedvr2_7b_sharp_q4',
       'seedvr2_recover_3b_q4', // new Labs Recover: the blind-test scans are not ours to ship
       'vosr_2', // the VOSR benchmark pictures live outside the app
+      'winky_v2_detailed_x4', // new Winky Labs model: no redistributable example made with it yet
+      'winky_v2_fast_x4', // same family, but neither Winky variant has a bundled example
     ]);
     const choices = new Map(
       ownless.map(([id, subject]) => [id, exampleChoice(subject, pool)] as const),
@@ -1381,6 +1383,8 @@ describe('Examples', () => {
       'seedvr2_7b_q4',
       'seedvr2_7b_sharp_q4',
       'vosr_2',
+      'winky_v2_detailed_x4', // do not present another model’s output as Winky
+      'winky_v2_fast_x4',
     ]);
     for (const id of [
       'flux3_image_klein_q8_0',

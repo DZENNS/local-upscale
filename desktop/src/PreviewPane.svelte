@@ -130,7 +130,8 @@
   /** The Showing side: a saved result's preview, '' while there is none to compare. */
   import { adjustPreview } from './lib/photoAdjustments';
   export let adjustments: import('./lib/photoAdjustments').Adjustments | undefined = undefined;
-  export let sourceAdjustments: import('./lib/photoAdjustments').Adjustments | undefined = undefined;
+  export let sourceAdjustments: import('./lib/photoAdjustments').Adjustments | undefined =
+    undefined;
   export let resultPreview: string;
   export let comparisonError: unknown = '';
   // A saved result as the reference (against). The Original then stays under it
@@ -362,7 +363,7 @@
   export let activeTileSize = 0;
   export let addFiles: () => void = () => {};
   export let addFolder: (() => void) | undefined = undefined;
-  export let openWorkflows: () => void = () => {};
+  export let openWorkflows: (() => void) | undefined = undefined;
   export let openWhatsNew: (opener?: HTMLElement | null) => void = () => {};
   export let dropping = false;
   export let photoFocus = false;
@@ -3383,7 +3384,8 @@
         >
           <img
             bind:this={sourceImg}
-            use:adjustPreview={sourceAdjustments ?? (!resultPreview && !holdingOriginal ? adjustments : undefined)}
+            use:adjustPreview={sourceAdjustments ??
+              (!resultPreview && !holdingOriginal ? adjustments : undefined)}
             class="source-image"
             class:waiting-frame={waitingForVideoFrame}
             class:contained={Boolean(activeSingleFrame)}
@@ -3442,7 +3444,8 @@
                   width: selectedMedia.width,
                   height: selectedMedia.height,
                 })}
-                use:adjustPreview={sourceAdjustments ?? (!resultPreview && !holdingOriginal ? adjustments : undefined)}
+                use:adjustPreview={sourceAdjustments ??
+                  (!resultPreview && !holdingOriginal ? adjustments : undefined)}
                 src={currentOriginalRegion.data_url}
                 alt=""
                 decoding="async"

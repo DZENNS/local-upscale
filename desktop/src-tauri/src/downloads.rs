@@ -174,6 +174,7 @@ pub async fn download_model(
     model_id: String,
     accepted_terms: bool,
 ) -> AppResult<()> {
+    crate::studio_policy::ModelPolicy::for_state(&state)?.require_model(&model_id)?;
     let result = download_model_with_env(
         state.clone(),
         app.clone(),

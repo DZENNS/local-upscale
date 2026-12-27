@@ -523,15 +523,22 @@ impl AppState {
                 job.model_label = label;
             }
         }
-        let settings = lock(&self.settings)?.clone();
-        // Live ×2 (Labs) is offered only while its switch is on, or once it is installed.
+        let mut settings = lock(&self.settings)?.clone();
+        let policy = crate::studio_policy::ModelPolicy::for_settings(&settings);
+        policy.filter_settings_view(&mut settings);
+        // Old queued jobs still retain their full model names and estimates.
+        let full_catalog = policy.compact().then(|| catalog.clone());
         let catalog = crate::catalog::catalog_for_window(catalog, &settings);
-        let recipes = lock(&self.recipes)?.clone();
+        let recipes = if policy.compact() {
+            Vec::new()
+        } else {
+            lock(&self.recipes)?.clone()
+        };
         let capabilities = lock(&self.capabilities)?.clone();
         let engine = lock(&self.engine)?.clone();
         crate::estimate::attach_queue_estimates(
             self,
-            &catalog,
+            full_catalog.as_ref().unwrap_or(&catalog),
             &capabilities,
             engine.as_ref(),
             &mut jobs,
@@ -545,8 +552,11 @@ impl AppState {
             &model_root,
             &crate::shared_files::known_files_in(&catalog),
         );
-        let (edit_models, edit_addons, edit_step_models) =
+        let (mut edit_models, mut edit_addons, mut edit_step_models) =
             crate::editing::setup_entries_in(&model_root)?;
+        policy.filter_edit_entries(&mut edit_models);
+        policy.filter_edit_entries(&mut edit_addons);
+        policy.filter_edit_entries(&mut edit_step_models);
         let edit = crate::editing::EditSetup {
             models: crate::editing::on_this_computer(
                 edit_models,
@@ -557,9 +567,17 @@ impl AppState {
             ),
             addons: edit_addons,
             step_models: edit_step_models,
-            edit_kinds: crate::editing::bundled_edit_kinds()?.to_vec(),
+            edit_kinds: if policy.compact() {
+                Vec::new()
+            } else {
+                crate::editing::bundled_edit_kinds()?.to_vec()
+            },
             runtime_path: lock(&self.edit_runtime)?.clone(),
-            custom_model: crate::editing::custom_edit_model(&settings.custom_edit_model),
+            custom_model: if policy.compact() {
+                None
+            } else {
+                crate::editing::custom_edit_model(&settings.custom_edit_model)
+            },
             references: lock(&self.edit_references)?
                 .iter()
                 .map(crate::editing::StoredEditReference::to_public)

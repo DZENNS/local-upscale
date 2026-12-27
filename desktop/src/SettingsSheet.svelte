@@ -25,6 +25,7 @@
   import * as api from './lib/api';
   import { isIntelMacEdition, isWindowsArmLabsEdition } from './lib/buildEdition';
   import { labsVisibility } from './lib/labsAvailability';
+  import { studioFocused } from './lib/studioFocus';
   import { engineDisplayName } from './lib/engines';
   import { detectedFfmpeg, systemCodecs } from './lib/ffmpeg';
   import { formatBytes } from './lib/format';
@@ -132,6 +133,16 @@
     const saved = await setPreference(...args);
     if (saved === false && flipped && flipped.checked === args[1])
       flipped.checked = !flipped.checked;
+  }
+  export let setStudioAdvanced: (enabled: boolean) => Promise<void> = async () => undefined;
+  let studioModeChanging = false;
+  async function changeStudioMode(enabled: boolean) {
+    studioModeChanging = true;
+    try {
+      await setStudioAdvanced(enabled);
+    } finally {
+      studioModeChanging = false;
+    }
   }
   export let chooseStudioSaveFolder: () => Promise<void> = async () => undefined;
   export let chooseModelFolder: () => Promise<void> = async () => undefined;
@@ -249,7 +260,9 @@
     ? $t('settings.labs.photoRecover.needsMac')
     : $t('settings.labs.photoRecover.needsGpu');
   $: if (section === 'labs' && labs.labsAvailable) labsKept = true;
-  $: labsShown = labs.labsAvailable || labsKept;
+  $: focusedStudio = studioFocused(settings);
+  $: labsShown =
+    typeof settings.studio_save_directory === 'string' || labs.labsAvailable || labsKept;
   $: sections = [
     { id: 'general' as const, label: $t('settings.section.general') },
     { id: 'appearance' as const, label: $t('settings.section.appearance') },
@@ -1873,6 +1886,28 @@
         {/if}
       {:else if section === 'labs' && labsShown}
         <h3 class="settings-section-heading">{$t('settings.section.labs')}</h3>
+        {#if typeof settings.studio_save_directory === 'string'}
+          <div class="setting-row">
+            <div class="setting-copy">
+              <label class="setting-label" for="settings-studio-advanced">
+                {$t('studio.focus.advancedLabel')}
+              </label>
+              <p class="setting-desc" id="settings-studio-advanced-desc">
+                {$t('studio.focus.advancedDesc')}
+              </p>
+            </div>
+            <input
+              id="settings-studio-advanced"
+              class="switch"
+              type="checkbox"
+              role="switch"
+              aria-describedby="settings-studio-advanced-desc"
+              disabled={settingsLocked || studioModeChanging}
+              checked={settings.studio_advanced_models === true}
+              on:change={(event) => void changeStudioMode(event.currentTarget.checked)}
+            />
+          </div>
+        {/if}
         {#if photoRecoverShown}
           <div class="setting-row">
             <div class="setting-copy">
@@ -1880,7 +1915,9 @@
                 {$t('settings.labs.photoRecover.label')}
               </label>
               <p class="setting-desc" id="settings-photo-recover-desc">
-                {$t('settings.labs.photoRecover.desc')}
+                {focusedStudio
+                  ? $t('studio.focus.recoverWarning')
+                  : $t('settings.labs.photoRecover.desc')}
                 {photoRecoverNeeds}{#if !labsGpuHere}{' '}{$t('settings.labs.noGpuHere')}{/if}
               </p>
             </div>
@@ -1896,7 +1933,7 @@
             />
           </div>
         {/if}
-        {#if photoFlashShown}
+        {#if !focusedStudio && photoFlashShown}
           <div class="setting-row">
             <div class="setting-copy">
               <label class="setting-label" for="settings-photo-flash">
@@ -1942,122 +1979,124 @@
             />
           </div>
         {/if}
-        {#if hardwareEncodeShown}
-          <div class="setting-row">
-            <div class="setting-copy">
-              <label class="setting-label" for="settings-hardware-video-encode">
-                {$t('settings.labs.hardwareVideoEncode.label')}
-              </label>
-              <p class="setting-desc" id="settings-hardware-video-encode-desc">
-                {$t('settings.labs.hardwareVideoEncode.desc')}
-              </p>
+        {#if !focusedStudio}
+          {#if hardwareEncodeShown}
+            <div class="setting-row">
+              <div class="setting-copy">
+                <label class="setting-label" for="settings-hardware-video-encode">
+                  {$t('settings.labs.hardwareVideoEncode.label')}
+                </label>
+                <p class="setting-desc" id="settings-hardware-video-encode-desc">
+                  {$t('settings.labs.hardwareVideoEncode.desc')}
+                </p>
+              </div>
+              <input
+                id="settings-hardware-video-encode"
+                class="switch"
+                type="checkbox"
+                role="switch"
+                aria-label={$t('settings.labs.hardwareVideoEncode.label')}
+                aria-describedby="settings-hardware-video-encode-desc"
+                checked={settings.hardware_video_encode ?? false}
+                on:change={(event) =>
+                  savePreference('hardware_video_encode', event.currentTarget.checked)}
+              />
             </div>
-            <input
-              id="settings-hardware-video-encode"
-              class="switch"
-              type="checkbox"
-              role="switch"
-              aria-label={$t('settings.labs.hardwareVideoEncode.label')}
-              aria-describedby="settings-hardware-video-encode-desc"
-              checked={settings.hardware_video_encode ?? false}
-              on:change={(event) =>
-                savePreference('hardware_video_encode', event.currentTarget.checked)}
-            />
-          </div>
-        {/if}
-        {#if hardwareDecodeShown}
-          <div class="setting-row">
-            <div class="setting-copy">
-              <label class="setting-label" for="settings-hardware-video-decode">
-                {$t('settings.labs.hardwareVideoDecode.label')}
-              </label>
-              <p class="setting-desc" id="settings-hardware-video-decode-desc">
-                {$t('settings.labs.hardwareVideoDecode.desc')}
-              </p>
+          {/if}
+          {#if hardwareDecodeShown}
+            <div class="setting-row">
+              <div class="setting-copy">
+                <label class="setting-label" for="settings-hardware-video-decode">
+                  {$t('settings.labs.hardwareVideoDecode.label')}
+                </label>
+                <p class="setting-desc" id="settings-hardware-video-decode-desc">
+                  {$t('settings.labs.hardwareVideoDecode.desc')}
+                </p>
+              </div>
+              <input
+                id="settings-hardware-video-decode"
+                class="switch"
+                type="checkbox"
+                role="switch"
+                aria-label={$t('settings.labs.hardwareVideoDecode.label')}
+                aria-describedby="settings-hardware-video-decode-desc"
+                checked={settings.hardware_video_decode ?? false}
+                on:change={(event) =>
+                  savePreference('hardware_video_decode', event.currentTarget.checked)}
+              />
             </div>
-            <input
-              id="settings-hardware-video-decode"
-              class="switch"
-              type="checkbox"
-              role="switch"
-              aria-label={$t('settings.labs.hardwareVideoDecode.label')}
-              aria-describedby="settings-hardware-video-decode-desc"
-              checked={settings.hardware_video_decode ?? false}
-              on:change={(event) =>
-                savePreference('hardware_video_decode', event.currentTarget.checked)}
-            />
-          </div>
-        {/if}
-        {#if expandShown}
-          <div class="setting-row">
-            <div class="setting-copy">
-              <label class="setting-label" for="settings-expand">
-                {$t('settings.labs.expand.label')}
-              </label>
-              <p class="setting-desc" id="settings-expand-desc">
-                {$t('settings.labs.expand.desc')}{#if !labsGpuHere}{' '}{$t(
-                    'settings.labs.noGpuHere',
-                  )}{/if}
-              </p>
+          {/if}
+          {#if expandShown}
+            <div class="setting-row">
+              <div class="setting-copy">
+                <label class="setting-label" for="settings-expand">
+                  {$t('settings.labs.expand.label')}
+                </label>
+                <p class="setting-desc" id="settings-expand-desc">
+                  {$t('settings.labs.expand.desc')}{#if !labsGpuHere}{' '}{$t(
+                      'settings.labs.noGpuHere',
+                    )}{/if}
+                </p>
+              </div>
+              <input
+                id="settings-expand"
+                class="switch"
+                type="checkbox"
+                role="switch"
+                aria-label={$t('settings.labs.expand.label')}
+                aria-describedby="settings-expand-desc"
+                checked={settings.expand ?? false}
+                on:change={(event) => savePreference('expand', event.currentTarget.checked)}
+              />
             </div>
-            <input
-              id="settings-expand"
-              class="switch"
-              type="checkbox"
-              role="switch"
-              aria-label={$t('settings.labs.expand.label')}
-              aria-describedby="settings-expand-desc"
-              checked={settings.expand ?? false}
-              on:change={(event) => savePreference('expand', event.currentTarget.checked)}
-            />
-          </div>
-        {/if}
-        {#if suggestionsAvailable || settings.suggestions || suggestionsKept}
-          <div class="setting-row">
-            <div class="setting-copy">
-              <label class="setting-label" for="settings-suggestions">
-                {$t('settings.labs.suggestions.label')}
-              </label>
-              <p class="setting-desc" id="settings-suggestions-desc">
-                {$t('settings.labs.suggestions.desc')}
-              </p>
+          {/if}
+          {#if suggestionsAvailable || settings.suggestions || suggestionsKept}
+            <div class="setting-row">
+              <div class="setting-copy">
+                <label class="setting-label" for="settings-suggestions">
+                  {$t('settings.labs.suggestions.label')}
+                </label>
+                <p class="setting-desc" id="settings-suggestions-desc">
+                  {$t('settings.labs.suggestions.desc')}
+                </p>
+              </div>
+              <input
+                id="settings-suggestions"
+                class="switch"
+                type="checkbox"
+                role="switch"
+                aria-label={$t('settings.labs.suggestions.label')}
+                aria-describedby="settings-suggestions-desc"
+                checked={settings.suggestions ?? false}
+                on:change={(event) => savePreference('suggestions', event.currentTarget.checked)}
+              />
             </div>
-            <input
-              id="settings-suggestions"
-              class="switch"
-              type="checkbox"
-              role="switch"
-              aria-label={$t('settings.labs.suggestions.label')}
-              aria-describedby="settings-suggestions-desc"
-              checked={settings.suggestions ?? false}
-              on:change={(event) => savePreference('suggestions', event.currentTarget.checked)}
-            />
-          </div>
 
-          <div class="setting-row">
-            <div class="setting-copy">
-              <label class="setting-label" for="settings-auto-recipe-open">
-                {$t('settings.labs.autoRecipe.label')}
-              </label>
-              <p class="setting-desc" id="settings-auto-recipe-open-desc">
-                {settings.suggestions
-                  ? $t('settings.labs.autoRecipe.descOn')
-                  : $t('settings.labs.autoRecipe.descOff')}
-              </p>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <label class="setting-label" for="settings-auto-recipe-open">
+                  {$t('settings.labs.autoRecipe.label')}
+                </label>
+                <p class="setting-desc" id="settings-auto-recipe-open-desc">
+                  {settings.suggestions
+                    ? $t('settings.labs.autoRecipe.descOn')
+                    : $t('settings.labs.autoRecipe.descOff')}
+                </p>
+              </div>
+              <input
+                id="settings-auto-recipe-open"
+                class="switch"
+                type="checkbox"
+                role="switch"
+                aria-label={$t('settings.labs.autoRecipe.label')}
+                aria-describedby="settings-auto-recipe-open-desc"
+                disabled={!settings.suggestions}
+                checked={Boolean(settings.suggestions && settings.auto_recipe_on_open)}
+                on:change={(event) =>
+                  savePreference('auto_recipe_on_open', event.currentTarget.checked)}
+              />
             </div>
-            <input
-              id="settings-auto-recipe-open"
-              class="switch"
-              type="checkbox"
-              role="switch"
-              aria-label={$t('settings.labs.autoRecipe.label')}
-              aria-describedby="settings-auto-recipe-open-desc"
-              disabled={!settings.suggestions}
-              checked={Boolean(settings.suggestions && settings.auto_recipe_on_open)}
-              on:change={(event) =>
-                savePreference('auto_recipe_on_open', event.currentTarget.checked)}
-            />
-          </div>
+          {/if}
         {/if}
       {/if}
     </div>

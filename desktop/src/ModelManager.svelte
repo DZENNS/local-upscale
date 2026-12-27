@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { studioFocused, studioVideoUpscaler } from './lib/studioFocus';
   import Dialog from './Dialog.svelte';
   import { tick } from 'svelte';
   import InlineMessage from './InlineMessage.svelte';
@@ -62,7 +63,22 @@
   let starting: Record<string, boolean> = {};
   let revision = '';
 
-  $: entries = managedModels(snapshot, $t);
+  $: entries = managedModels(snapshot, $t).map((entry) =>
+    studioFocused(settings)
+      ? {
+          ...entry,
+          tasks: entry.tasks.filter(
+            (item) =>
+              item !== 'illustration' &&
+              (item !== 'video' ||
+                entry.origin !== 'single' ||
+                !('native_scale' in entry.target) ||
+                entry.target.native_scale <= 1 ||
+                studioVideoUpscaler(entry.target.model_id)),
+          ),
+        }
+      : entry,
+  );
   $: byDownload = new Map(downloads.map((item) => [item.model_id, item]));
   // A different catalogue/folder or a download can change shared files of multiple bundles.
   // Never reuse a previous hash verdict for those files. In-flight verdicts are also ignored.
@@ -261,7 +277,11 @@
         <span>{$t('modelManager.filterTask')}</span>
         <select bind:value={task}>
           <option value="all">{$t('modelManager.allTasks')}</option>
-          {#each managerTasks as item}<option value={item}>{taskLabel(item)}</option>{/each}
+          {#each managerTasks.filter((item) => !studioFocused(settings) || ['photo', 'fix', 'video', 'auxiliary'].includes(item)) as item}<option
+              value={item}
+            >
+              {taskLabel(item)}
+            </option>{/each}
         </select>
       </label>
       <label>
@@ -367,6 +387,15 @@
           </div>
           {#if entry.summary}<p class="manager-summary">{entry.summary}</p>{/if}
           {#if entry.description}<p>{entry.description}</p>{/if}
+          {#if studioFocused(settings)}
+            {#if model.model_id === 'seedvr2_recover_3b_q4'}
+              <p class="manager-status warn">{$t('studio.focus.recoverWarning')}</p>
+            {:else if model.model_id === 'windowseat_q2'}
+              <p class="manager-status warn">{$t('studio.focus.reflectionWarning')}</p>
+            {:else if model.model_id === 'localsr_faces_x1'}
+              <p class="manager-status warn">{$t('studio.focus.faceWarning')}</p>
+            {/if}
+          {/if}
           <div class="manager-tags">
             {#each entry.tasks as item}<span class="pill">{taskLabel(item)}</span>{/each}
           </div>

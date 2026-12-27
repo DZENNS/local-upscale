@@ -338,7 +338,11 @@ pub(crate) fn start_checked(state: &AppState, scope: &Scope) -> Result<String, P
     if let Some(code) = blocked(state)? {
         return Err(ProbeError::Blocked { code });
     }
-    let catalog = lock(&state.catalog)?.clone();
+    let policy = crate::studio_policy::ModelPolicy::for_state(state)?;
+    if let Scope::Model { model_id, .. } = scope {
+        policy.require_model(model_id)?;
+    }
+    let catalog = policy.catalog(state)?;
     let work = scope_work(state, &catalog, scope)?;
     if !work.is_empty() && work.iter().all(|item| !is_probeable_unit(item.unit)) {
         return Err(ProbeError::Other(

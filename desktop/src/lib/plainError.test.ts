@@ -154,6 +154,36 @@ describe('coded backend errors and localization', () => {
     });
   });
 
+  it('localizes Studio policy failures without losing the backend detail', () => {
+    setLocalePreference('ru');
+    const cases = [
+      {
+        code: 'errors.host.studioAdvancedRequired',
+        detail:
+          'This model or feature is available in Advanced mode. Turn on the full model library in Studio settings.',
+        message:
+          'Эта модель или функция доступна в расширенном режиме. Включите «Расширенный режим» в настройках Studio.',
+      },
+      {
+        code: 'errors.host.studioHeavyMemory',
+        detail:
+          'Recover Q4, Reflections and Low light require at least 16 GB of unified memory on this Mac.',
+        message:
+          'Для Recover Q4, удаления отражений и осветления на Mac требуется не менее 16 ГБ объединённой памяти.',
+      },
+      {
+        code: 'errors.host.studioLiveSize',
+        detail:
+          'Live ×2 works only on videos up to 1280×720. Use Frame by frame for larger videos.',
+        message:
+          'Live ×2 поддерживает видео до 1280×720 (720×1280 для вертикального видео). Для видео большего размера выберите «Покадрово».',
+      },
+    ];
+    for (const { code, detail, message } of cases) {
+      expect(plainError({ code, detail })).toEqual({ message, details: detail });
+    }
+  });
+
   it('says a refused checkpoint wholly in the UI language, keeping the file name (D2-12)', () => {
     setLocalePreference('de');
     const coded = plainError({

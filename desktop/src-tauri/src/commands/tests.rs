@@ -21250,3 +21250,63 @@ fn studio_manual_save_folder_is_persisted_and_granted_after_restart() {
     assert!(check_studio_save_folder(&reopened, &folder.to_string_lossy()).is_ok());
     assert!(!folder.exists());
 }
+
+#[test]
+fn studio_curated_host_admission_blocks_hidden_models_and_unsafe_video_memory() {
+    if !crate::studio_build() {
+        return;
+    }
+    let (_directory, state) = estimate_state();
+    let policy = crate::studio_policy::ModelPolicy::for_state(&state).unwrap();
+    assert!(policy.compact());
+    let mut batch = input("upscale");
+    batch.model_id = "hat_s_x4".into();
+    assert!(policy.validate_batch(&batch).is_err());
+    assert!(prepare_start_input(&state, &mut batch, StartScope::Job).is_err());
+    batch.model_id = "localsr_best_x4_v1".into();
+    assert!(policy.validate_batch(&batch).is_ok());
+    batch.step_stages.push(crate::types::StepStageSelection {
+        step: "remove".into(),
+        ..Default::default()
+    });
+    assert!(policy.validate_batch(&batch).is_err());
+    batch.step_stages.clear();
+    batch.model_id = "seedvr2_recover_3b_q4".into();
+    assert!(policy.validate_batch(&batch).is_ok());
+    assert!(policy.check_memory(&batch, 8 << 30).is_err());
+    assert!(policy.check_memory(&batch, 16 << 30).is_ok());
+    batch.task = "video".into();
+    batch.video_task = "upscale".into();
+    batch.video_model_id = "frame_by_frame".into();
+    batch.model_id = "winky_v2_fast_x4".into();
+    assert!(policy.validate_batch(&batch).is_err());
+    batch.model_id = "localsr_quick_x4_v1".into();
+    batch.video_model_id = "localsr_live_x2_v1".into();
+    assert!(policy.validate_batch(&batch).is_ok());
+    for step in ["faces", "grain"] {
+        batch.step_stages = vec![crate::types::StepStageSelection {
+            step: step.into(),
+            ..Default::default()
+        }];
+        assert!(policy.validate_batch(&batch).is_err());
+    }
+    batch.step_stages.clear();
+    let mut unknown = batch.clone();
+    unknown.task = "unsupported".into();
+    unknown.model_id.clear();
+    assert!(policy.validate_batch(&unknown).is_err());
+    assert!(policy.check_live_size(&batch, 1920, 1080).is_err());
+    assert!(policy.check_live_size(&batch, 720, 1280).is_ok());
+    // The full library is still present internally and returns in Advanced mode.
+    let full_count = lock(&state.catalog).unwrap().models.len();
+    let shown = crate::catalog::catalog_for_window(
+        lock(&state.catalog).unwrap().clone(),
+        &lock(&state.settings).unwrap(),
+    );
+    assert!(shown.models.len() < full_count);
+    lock(&state.settings).unwrap().studio_advanced_models = Some(true);
+    let advanced = crate::studio_policy::ModelPolicy::for_state(&state).unwrap();
+    assert!(!advanced.compact());
+    assert_eq!(advanced.catalog(&state).unwrap().models.len(), full_count);
+    assert!(advanced.require_model("hat_s_x4").is_ok());
+}

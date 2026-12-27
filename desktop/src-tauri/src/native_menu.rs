@@ -185,7 +185,12 @@ pub fn set_start_label<R: Runtime>(app: &AppHandle<R>, job_running: bool) {
     }
 }
 
-pub fn install<R: Runtime>(app: &App<R>, recipes: &[Recipe], pins: &[String]) -> tauri::Result<()> {
+pub fn install<R: Runtime>(
+    app: &App<R>,
+    recipes: &[Recipe],
+    pins: &[String],
+    compact: bool,
+) -> tauri::Result<()> {
     install_for_manager(
         app,
         recipes,
@@ -194,6 +199,7 @@ pub fn install<R: Runtime>(app: &App<R>, recipes: &[Recipe], pins: &[String]) ->
         false,
         false,
         false,
+        compact,
     )
 }
 
@@ -201,6 +207,7 @@ pub fn rebuild<R: Runtime>(
     app: &AppHandle<R>,
     recipes: &[Recipe],
     pins: &[String],
+    compact: bool,
 ) -> tauri::Result<()> {
     let (strings, job_running, reference_is_result, compare_mode) =
         if let Some(state) = app.try_state::<std::sync::Arc<crate::state::AppState>>() {
@@ -226,6 +233,7 @@ pub fn rebuild<R: Runtime>(
         job_running,
         reference_is_result,
         compare_mode,
+        compact,
     )
 }
 
@@ -237,6 +245,7 @@ pub fn rebuild_with<R: Runtime>(
     job_running: bool,
     reference_is_result: bool,
     compare_mode: bool,
+    compact: bool,
 ) -> tauri::Result<()> {
     install_for_manager(
         app,
@@ -246,6 +255,7 @@ pub fn rebuild_with<R: Runtime>(
         job_running,
         reference_is_result,
         compare_mode,
+        compact,
     )
 }
 
@@ -257,6 +267,7 @@ fn install_for_manager<R: Runtime, M: Manager<R>>(
     job_running: bool,
     reference_is_result: bool,
     compare_mode: bool,
+    compact: bool,
 ) -> tauri::Result<()> {
     let menu = build_menu(
         manager,
@@ -266,6 +277,7 @@ fn install_for_manager<R: Runtime, M: Manager<R>>(
         job_running,
         reference_is_result,
         compare_mode,
+        compact,
     )?;
     manager.app_handle().set_menu(menu)?;
     Ok(())
@@ -712,9 +724,10 @@ fn build_menu<R: Runtime, M: Manager<R>>(
     job_running: bool,
     reference_is_result: bool,
     compare_mode: bool,
+    compact: bool,
 ) -> tauri::Result<Menu<R>> {
     let mut menu_builder = MenuBuilder::new(manager);
-    for submenu in menu_layout_with(
+    for mut submenu in menu_layout_with(
         recipes,
         pins,
         strings,
@@ -722,6 +735,14 @@ fn build_menu<R: Runtime, M: Manager<R>>(
         reference_is_result,
         std::env::consts::OS,
     ) {
+        if compact
+            && submenu
+                .items
+                .iter()
+                .any(|item| matches!(item, LayoutEntry::Item{id,..} if id == "preset.quick"))
+        {
+            submenu.items.retain(|item| matches!(item,LayoutEntry::Item{id,..} if matches!(id.as_str(),"preset.quick"|"preset.best")));
+        }
         let mut builder = SubmenuBuilder::new(manager, submenu.title);
         for item in submenu.items {
             builder = match item {
@@ -810,7 +831,17 @@ pub fn reconcile(app: &AppHandle) {
         let Some(state) = handle.try_state::<std::sync::Arc<crate::state::AppState>>() else {
             return;
         };
-        let Ok(pins) = crate::state::lock(&state.settings).map(|ui| ui.recipe_pins.clone()) else {
+        let Ok((pins, compact)) = crate::state::lock(&state.settings).map(|ui| {
+            let compact = crate::studio_policy::ModelPolicy::for_settings(&ui).compact();
+            (
+                if compact {
+                    Vec::new()
+                } else {
+                    ui.recipe_pins.clone()
+                },
+                compact,
+            )
+        }) else {
             return;
         };
         let Ok(recipes) = crate::state::lock(&state.recipes).map(|recipes| recipes.clone()) else {
@@ -830,6 +861,7 @@ pub fn reconcile(app: &AppHandle) {
             job_running,
             reference_is_result,
             compare_mode,
+            compact,
         ) {
             eprintln!("LocalSR: could not refresh the menu: {error}");
         }

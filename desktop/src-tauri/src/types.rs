@@ -789,6 +789,10 @@ pub struct UiSettings {
     pub interface_scale: u32,
     #[serde(default)]
     pub studio_layout: bool,
+    /// Dedicated Studio only: Some(false) is the default compact selection;
+    /// Some(true) restores the original library without deleting downloaded data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub studio_advanced_models: Option<bool>,
     #[serde(
         default = "default_interface_font",
         deserialize_with = "deserialize_interface_font"
@@ -1307,6 +1311,7 @@ impl Default for UiSettings {
             accent_custom: default_accent_custom(),
             interface_scale: 100,
             studio_layout: false,
+            studio_advanced_models: None,
             interface_font: default_interface_font(),
             folder_frames: default_folder_frames(),
             language: default_language(),

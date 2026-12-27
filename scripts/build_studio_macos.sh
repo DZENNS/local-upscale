@@ -25,5 +25,5 @@ print(json.dumps({"productName":"LocalSR Studio","identifier":"com.localsr.studi
 PY
 )"
 (cd "$root/desktop" && npm run build)
-(cd "$root/desktop/src-tauri" && cargo build --locked --offline --release --bin localsr-next)
+(cd "$root/desktop/src-tauri" && cargo build --locked --offline --release --bin localsr-next --features custom-protocol)
 python3 "$root/scripts/bundle_studio_macos.py" --binary "$CARGO_TARGET_DIR/release/localsr-next" --output "$out"

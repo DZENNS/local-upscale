@@ -21,6 +21,7 @@ path = "src/bin/engine_chunks.rs"
 required-features = ["release-tools"]
 
 [features]
+custom-protocol = ["tauri/custom-protocol"]
 microsoft-store = []
 devdiag = []
 release-tools = []

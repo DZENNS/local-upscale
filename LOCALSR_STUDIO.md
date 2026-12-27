@@ -52,3 +52,6 @@ RGB8/RGBA8 обрабатывается в исходном буфере, без
   выбор модели без изменения задания, SHA/загрузку в тестовом хосте, все семь
   ползунков, сброс при смене фото, batch, предупреждение PNG и запрет применения
   коррекции к Edit/видео. M1 требует отдельного реального пилота.
+
+### Исправление самостоятельной сборки
+Studio release must enable Tauri custom-protocol to embed Vite assets and avoid the development server. Скрипт включает feature, build.rs проверяет это для Studio release; headless отчёт сообщает frontend_embedded.

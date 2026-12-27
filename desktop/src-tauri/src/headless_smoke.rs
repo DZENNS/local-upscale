@@ -35,7 +35,7 @@ pub fn run() -> i32 {
             run_worker_handshake(path, timeout, false, &paths.work_root)
         });
 
-    let (worker, passed, status_title, status_detail, engine) = match result {
+    let (worker, mut passed, mut status_title, mut status_detail, engine) = match result {
         Ok(info) => (
             "ready",
             true,
@@ -52,12 +52,20 @@ pub fn run() -> i32 {
             None,
         ),
     };
+    let frontend_embedded = !tauri::is_dev();
+    if crate::studio_build() && !frontend_embedded {
+        passed = false;
+        status_title = "Release frontend unavailable";
+        status_detail =
+            "Studio is in development mode; build with the custom-protocol feature.".into();
+    }
     let report = json!({
         "app": "LocalSR",
         "version": env!("CARGO_PKG_VERSION"),
         "platform": env::consts::OS,
         "architecture": env::consts::ARCH,
         "mode": "headless-installed-host",
+        "frontend_embedded": frontend_embedded,
         "managed_by_store": crate::distribution::managed_by_store(),
         "package_identity": crate::distribution::package_identity(),
         // Release CI checks that the package carries its updater key and feed target.

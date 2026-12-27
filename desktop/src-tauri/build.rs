@@ -1,5 +1,12 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=LOCALSR_STUDIO_BUILD");
+    // A standalone Studio release must never rely on the Vite dev server.
+    if std::env::var("LOCALSR_STUDIO_BUILD").as_deref() == Ok("1")
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+        && std::env::var_os("CARGO_FEATURE_CUSTOM_PROTOCOL").is_none()
+    {
+        panic!("Studio release requires --features custom-protocol to embed the frontend");
+    }
     // Tauri embeds the frontend in the Rust host. A freshly built dist must
     // invalidate Cargo even when no Rust source has changed.
     println!("cargo:rerun-if-changed=../dist");

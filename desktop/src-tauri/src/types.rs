@@ -3108,6 +3108,8 @@ mod tests {
                 || model.model_id == "localsr_anime_x4_v1"
                 || model.model_id == "localsr_illustration_x4_v1"
                 || model.model_id == "nafnet_reds_deblur"
+                // Winky is manual-only; it must never be selected by an automatic preset.
+                || matches!(model.model_id.as_str(), "winky_v2_fast_x4" | "winky_v2_detailed_x4")
                 || model.model_id.starts_with("rawdenoise_treenet");
             assert_eq!(model.preset_eligible, !excluded, "{}", model.model_id);
             let mut older = entry.clone();

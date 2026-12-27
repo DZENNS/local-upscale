@@ -7,6 +7,7 @@
   export let snapshot: AppSnapshot;
   export let page: 'media' | 'preview' | 'enhance';
   export let compactLayout: boolean;
+  export let openModelManager: (() => void) | undefined = undefined;
   export let openSettings: (
     section?: SettingsSection,
     focusTarget?: 'hardware' | 'ffmpeg' | null,
@@ -61,6 +62,15 @@
     </button>
   </nav>
   {#if compactLayout}
+    {#if openModelManager}
+      <button
+        type="button"
+        class="button compact model-manager-trigger"
+        on:click={openModelManager}
+      >
+        {$t('modelManager.button')}
+      </button>
+    {/if}
     <button
       type="button"
       class="icon-button top-settings-btn toolbar-settings-btn"
@@ -90,3 +100,14 @@
     </button>
   {/if}
 </header>
+
+<style>
+  .model-manager-trigger {
+    margin-left: auto;
+    margin-right: calc(var(--space-4) + var(--space-1));
+    white-space: nowrap;
+  }
+  .model-manager-trigger + .toolbar-settings-btn {
+    margin-left: 0;
+  }
+</style>

@@ -799,7 +799,13 @@ fn the_startup_check_accepts_success_refuses_failure_and_stops_a_hang() {
         "hang",
         &format!("echo $$ > '{}'\nexec sleep 60", pid_file.display()),
     );
-    let timeout = Duration::from_millis(300);
+    // On macOS, a cold shell process can take more than 300 ms to enter its body.
+    // The test must observe a real running helper before asserting timeout cleanup.
+    let timeout = if cfg!(target_os = "macos") {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_millis(300)
+    };
     let (result, took) = smoke_retrying(&hang, timeout);
     let text = message(result);
     assert!(text.contains("timed out"), "{text}");
@@ -828,7 +834,12 @@ fn a_hung_startup_check_takes_the_helpers_it_started_with_it() {
         "hang",
         &format!("sleep 60 &\necho $! > '{}'\nwait", helper_pid.display()),
     );
-    let (result, _) = smoke_retrying(&hang, Duration::from_millis(300));
+    let timeout = if cfg!(target_os = "macos") {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_millis(300)
+    };
+    let (result, _) = smoke_retrying(&hang, timeout);
     assert!(message(result).contains("timed out"));
     let pid = fs::read_to_string(&helper_pid).unwrap();
     // A process that ended but has not been reaped yet still answers `kill -0`.

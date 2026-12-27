@@ -28,7 +28,7 @@ describe('modelDisplayName and modelDownloadSize', () => {
 });
 
 describe('findDownloadModel', () => {
-  it('finds models across catalog and edit lists in lookup order, excluding step_downloads', () => {
+  it('finds models across catalog and edit lists in lookup order, including auxiliary step downloads', () => {
     const snapshot = demoSnapshot();
     const baseImage = snapshot.catalog.models[0];
     const baseVideo = snapshot.catalog.video_models[0];
@@ -50,17 +50,18 @@ describe('findDownloadModel', () => {
     expect(findDownloadModel(snapshot, baseStepModel.model_id)).toBe(baseStepModel);
     expect(findDownloadModel(snapshot, 'unknown_model_id')).toBeUndefined();
 
-    // Preserves current behaviour-neutral exclusion of catalog.step_downloads (F6).
+    // The independent model manager can download auxiliary catalog entries directly.
     if (stepDownload) {
-      expect(findDownloadModel(snapshot, stepDownload.model_id)).toBeUndefined();
+      expect(findDownloadModel(snapshot, stepDownload.model_id)).toBe(stepDownload);
     }
 
-    // Preserves catalog.models -> catalog.video_models -> ... -> edit.step_models priority.
+    // Normal catalog entries still win over auxiliary or video entries with a duplicate ID.
     const shadow = {
       ...snapshot,
       catalog: {
         ...snapshot.catalog,
         video_models: [{ ...baseVideo, model_id: baseImage.model_id }],
+        step_downloads: stepDownload ? [{ ...stepDownload, model_id: baseImage.model_id }] : [],
       },
     };
     expect(findDownloadModel(shadow, baseImage.model_id)).toBe(baseImage);

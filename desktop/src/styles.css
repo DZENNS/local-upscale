@@ -2919,12 +2919,12 @@ select:focus-visible {
   place-items: center;
   width: 40px;
   height: 40px;
-  border: 1px solid #fff9;
+  border: 1px solid var(--compare-handle-border);
   border-radius: 50%;
-  background: #14171dee;
-  color: #fff;
-  box-shadow: 0 2px 8px #0005;
-  font-size: 22px;
+  background: var(--compare-handle-bg);
+  color: var(--hud-text);
+  box-shadow: 0 2px 8px var(--shadow-handle);
+  font-size: var(--text-2xl);
   pointer-events: auto;
   cursor: col-resize;
 }

@@ -52,13 +52,10 @@ impl AppPaths {
                 "LocalSR cannot write to its portable folder: {reason}"
             )));
         }
-        let studio = option_env!("LOCALSR_STUDIO_BUILD").is_some();
-        let data = base.data_local_dir().join(if studio { "LocalSR Studio" } else { "" });
-        let cache = base.cache_dir().join(if studio { "LocalSR Studio" } else { "" });
         let paths = Self::laid_out(
             copy,
-            &data,
-            &cache,
+            base.data_local_dir(),
+            base.cache_dir(),
             default_output,
         )?
         .create_startup_directories()?;
@@ -138,7 +135,10 @@ impl AppPaths {
                 )))
             }
             Some(copy) => (copy.data.clone(), copy.cache_base()),
-            None if option_env!("LOCALSR_STUDIO_BUILD").is_some() => (data_local.to_path_buf(), cache.to_path_buf()),
+            None if crate::studio_build() => (
+                data_local.join("LocalSR Studio"),
+                cache.join("LocalSR Studio"),
+            ),
             None => (data_local.join("LocalSR"), cache.to_path_buf()),
         };
         let next_root = shared_root.join("next");
@@ -1734,6 +1734,11 @@ pub(crate) fn run_uninstall_cleanup(
 pub(crate) fn run_uninstall_cleanup_arguments(args: &[std::ffi::OsString]) -> Option<i32> {
     if args.get(1).and_then(|arg| arg.to_str()) != Some("--uninstall-cleanup") {
         return None;
+    }
+    // The Studio preview is not installed by the upstream Windows uninstaller.
+    // Never let its cleanup command touch the original LocalSR profile.
+    if crate::studio_build() {
+        return Some(1);
     }
     #[cfg(windows)]
     if safe_cleanup::is_current_process_elevated() {

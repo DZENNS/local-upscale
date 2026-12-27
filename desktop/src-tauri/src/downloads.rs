@@ -14,7 +14,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter};
 use tokio::{
     fs,
-    io::{AsyncWriteExt, BufWriter},
+    io::{AsyncSeekExt, AsyncWriteExt, BufWriter},
     sync::{Mutex as AsyncMutex, Notify, Semaphore, SemaphorePermit},
 };
 
@@ -26,6 +26,7 @@ use crate::{
         CatalogManifest, CatalogModel, CatalogVideoModel, ModelDownloadStatus, ModelFile,
         WorkerEnvelope,
     },
+    verified_dir::VerifiedDirHandle,
 };
 
 pub const MAX_CONCURRENT_DOWNLOADS: usize = 3;
@@ -517,6 +518,90 @@ async fn acquire_download_slot<'a>(
     }
 }
 
+// The explicitly selected root can be a symlink to a local volume. Its children
+// cannot be links; installed shared files may be hardlinks but partials must not.
+fn guarded_directory(
+    root: &Path,
+    destination: &Path,
+    create: bool,
+) -> AppResult<Option<VerifiedDirHandle>> {
+    let relative = destination.strip_prefix(root).map_err(|_| {
+        AppError::Validation("model destination is outside the selected folder".into())
+    })?;
+    let components: Vec<_> = relative.components().collect();
+    if !(1..=2).contains(&components.len())
+        || components
+            .iter()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(AppError::Validation("invalid model destination".into()));
+    }
+    if !root.is_absolute() || !crate::grants::is_local_volume(root) {
+        return Err(AppError::Validation(
+            "model folder must be a local absolute path".into(),
+        ));
+    }
+    let resolved_root = match std::fs::canonicalize(root) {
+        Ok(path) => path,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !create => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(root).map_err(map_storage_io_error)?;
+            std::fs::canonicalize(root).map_err(map_storage_io_error)?
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let root_dir =
+        VerifiedDirHandle::open_existing(&resolved_root).map_err(map_storage_io_error)?;
+    let dir = if components.len() == 2 {
+        let family = components[0]
+            .as_os_str()
+            .to_str()
+            .ok_or_else(|| AppError::Validation("invalid model family".into()))?;
+        safe_model_filename(family)?;
+        match root_dir.open_existing_subdir(family) {
+            Ok(dir) => dir,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !create => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match root_dir.create_subdir(family, 0o755) {
+                    Ok(dir) => dir,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => root_dir
+                        .open_existing_subdir(family)
+                        .map_err(map_storage_io_error)?,
+                    Err(e) => return Err(map_storage_io_error(e)),
+                }
+            }
+            Err(e) => return Err(e.into()),
+        }
+    } else {
+        root_dir
+    };
+    // These are all the names the legacy downloader can open, remove or rename.
+    // Reject links/reparse points before any shared-file probe, download or replacement.
+    for (path, single_link) in [
+        (destination.to_path_buf(), false),
+        (partial_path(destination), true),
+        (appended_path(destination, ".link"), false),
+        (appended_path(destination, ".replaced"), false),
+    ] {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| AppError::Validation("invalid model filename".into()))?;
+        let result = if single_link {
+            dir.open_regular_file_ro(name, false).map(|_| ())
+        } else {
+            dir.open_media_file_ro(name).map(|_| ())
+        };
+        match result {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return Err(AppError::Validation(
+                "unsafe model or partial file (link, invalid type or inaccessible); check the model folder".into())),
+        }
+    }
+    Ok(Some(dir))
+}
+
 async fn begin_running_download(
     state: &AppState,
     model_id: &str,
@@ -524,11 +609,7 @@ async fn begin_running_download(
     env: DownloadEnv,
 ) -> AppResult<()> {
     for file in planned_files {
-        if let Some(parent) = file.destination.parent() {
-            fs::create_dir_all(parent)
-                .await
-                .map_err(map_storage_io_error)?;
-        }
+        guarded_directory(&state.model_root(), &file.destination, true)?;
     }
     let model_root = state.model_root();
     let check_dir = planned_files
@@ -879,6 +960,7 @@ impl DownloadTarget {
                     env,
                 )?;
                 let destination = state.model_root().join(&model.filename);
+                guarded_directory(&state.model_root(), &destination, false)?;
                 Ok(vec![PlannedFile {
                     partial: partial_path(&destination),
                     destination,
@@ -971,12 +1053,14 @@ fn planned_bundle_files(
             env,
         )?;
         let destination = state.model_root().join(family).join(&file.filename);
-        let sources = crate::shared_files::sources_for_destination(
+        guarded_directory(&state.model_root(), &destination, false)?;
+        let mut sources = crate::shared_files::sources_for_destination(
             state,
             &destination,
             file.size_bytes,
             &file.sha256,
         );
+        sources.retain(|source| guarded_directory(&state.model_root(), source, false).is_ok());
         let linkable = crate::shared_files::can_hard_link(&sources, &destination, file.size_bytes);
         planned.push(PlannedFile {
             partial: partial_path(&destination),
@@ -988,7 +1072,7 @@ fn planned_bundle_files(
     Ok(planned)
 }
 
-fn partial_path(destination: &Path) -> PathBuf {
+pub(crate) fn partial_path(destination: &Path) -> PathBuf {
     destination.with_extension(format!(
         "{}.part",
         destination
@@ -1067,6 +1151,7 @@ async fn download_bundle<R: tauri::Runtime>(
         check_cancel(cancellation)?;
         safe_model_filename(&file.filename)?;
         let destination = state.model_root().join(family).join(&file.filename);
+        guarded_directory(&state.model_root(), &destination, false)?;
         if tracked_verify(
             state,
             app,
@@ -1128,6 +1213,8 @@ async fn download_one<R: tauri::Runtime>(
     let _content_guard = lock_file_with_cancel(&content_mutex, cancellation, cancel_notify).await?;
     let file_mutex = file_lock_for(state, destination)?;
     let _file_guard = lock_file_with_cancel(&file_mutex, cancellation, cancel_notify).await?;
+    let directory = guarded_directory(&state.model_root(), destination, true)?
+        .ok_or_else(|| AppError::Validation("model folder unavailable".into()))?;
     if tracked_verify(
         state,
         app,
@@ -1146,9 +1233,6 @@ async fn download_one<R: tauri::Runtime>(
     let parent = destination
         .parent()
         .ok_or_else(|| AppError::Validation("model destination has no parent".into()))?;
-    fs::create_dir_all(parent)
-        .await
-        .map_err(map_storage_io_error)?;
     let complete_partial = fs::metadata(&partial)
         .await
         .is_ok_and(|m| m.is_file() && m.len() == expected_size);
@@ -1216,6 +1300,7 @@ async fn download_one<R: tauri::Runtime>(
     let mut range_restarts = 0_u32;
     loop {
         check_cancel(cancellation)?;
+        ensure_download_directory(&state.model_root(), destination, &directory)?;
         let before = fs::metadata(&partial).await.map(|m| m.len()).unwrap_or(0);
         let mut saw_healthy_burst = false;
         let result = download_attempt(
@@ -1225,6 +1310,7 @@ async fn download_one<R: tauri::Runtime>(
             model_id,
             url,
             &partial,
+            &directory,
             expected_size,
             completed_before,
             overall_total,
@@ -1346,6 +1432,7 @@ async fn download_one<R: tauri::Runtime>(
         .await?;
     }
 
+    ensure_download_directory(&state.model_root(), destination, &directory)?;
     let actual_size = fs::metadata(&partial)
         .await
         .map_err(map_storage_io_error)?
@@ -1385,7 +1472,23 @@ async fn download_one<R: tauri::Runtime>(
     }
     check_cancel(cancellation)?;
 
+    ensure_download_directory(&state.model_root(), destination, &directory)?;
     install_atomically(&partial, destination).await?;
+    Ok(())
+}
+
+fn ensure_download_directory(
+    root: &Path,
+    destination: &Path,
+    pinned: &VerifiedDirHandle,
+) -> AppResult<()> {
+    let current = guarded_directory(root, destination, false)?
+        .ok_or_else(|| AppError::Validation("model folder changed during download".into()))?;
+    if current.identity() != pinned.identity() {
+        return Err(AppError::Validation(
+            "model folder changed during download".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -1397,6 +1500,7 @@ async fn download_attempt<R: tauri::Runtime>(
     model_id: &str,
     url: &str,
     partial: &Path,
+    directory: &VerifiedDirHandle,
     expected_size: u64,
     completed_before: u64,
     overall_total: u64,
@@ -1405,19 +1509,22 @@ async fn download_attempt<R: tauri::Runtime>(
     allow_trickle_reconnect: bool,
     saw_healthy_burst: &mut bool,
 ) -> AppResult<()> {
-    let existing = fs::metadata(partial)
-        .await
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
+    let name = partial
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| AppError::Validation("invalid partial filename".into()))?;
+    let existing = match directory.open_regular_file_ro(name, false) {
+        Ok((_, _, metadata)) => metadata.len(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(e) => return Err(e.into()),
+    };
     let offset = if existing <= expected_size {
         existing
     } else {
         0
     };
     if existing > expected_size {
-        fs::remove_file(partial)
-            .await
-            .map_err(map_storage_io_error)?;
+        directory.unlink_file(name).map_err(map_storage_io_error)?;
     }
     if offset == expected_size {
         return Ok(());
@@ -1433,7 +1540,7 @@ async fn download_attempt<R: tauri::Runtime>(
     let status = response.status();
     if offset > 0 && status == StatusCode::RANGE_NOT_SATISFIABLE {
         // Stale or mismatched partial file: discard and retry cleanly from byte 0.
-        let _ = fs::remove_file(partial).await;
+        let _ = directory.unlink_file(name);
         return Err(AppError::Download(RANGE_RESTART_ERROR.into()));
     }
     if !status.is_success() {
@@ -1449,7 +1556,7 @@ async fn download_attempt<R: tauri::Runtime>(
             .and_then(|value| value.to_str().ok())
             .is_some_and(|value| valid_content_range(value, offset, expected_size));
         if !valid_range {
-            let _ = fs::remove_file(partial).await;
+            let _ = directory.unlink_file(name);
             return Err(AppError::Download(
                 "model server returned an invalid resume range".into(),
             ));
@@ -1467,18 +1574,30 @@ async fn download_attempt<R: tauri::Runtime>(
     let mut last_published = downloaded;
     let mut last_published_at = tokio::time::Instant::now();
     let mut trickle = TrickleGuard::new(tokio::time::Instant::now());
-    let file = if resume {
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(partial)
-            .await
-            .map_err(map_storage_io_error)?
-    } else {
-        fs::File::create(partial)
-            .await
-            .map_err(map_storage_io_error)?
+    // Never use path-based create/truncate/append on a resumable partial. Opening
+    // relative to the parent established above cannot follow a substituted link.
+    let opened = match directory.open_partial_rw(name) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !resume => {
+            directory
+                .create_new_rw_file(name)
+                .map_err(map_storage_io_error)?
+                .0
+        }
+        Err(e) => return Err(map_storage_io_error(e)),
     };
+    crate::verified_dir::verify_open_file_single_link(&opened)?;
+    let mut file = fs::File::from_std(opened);
+    if resume {
+        if file.metadata().await?.len() != offset {
+            return Err(AppError::Validation(
+                "partial file changed during download".into(),
+            ));
+        }
+        file.seek(std::io::SeekFrom::Start(offset)).await?;
+    } else {
+        file.set_len(0).await?;
+    }
     let mut output = BufWriter::with_capacity(256 * 1024, file);
     let mut stream = response.bytes_stream();
     loop {
@@ -1502,7 +1621,7 @@ async fn download_attempt<R: tauri::Runtime>(
         downloaded = downloaded.saturating_add(chunk.len() as u64);
         if downloaded > expected_size {
             drop(output);
-            let _ = fs::remove_file(partial).await;
+            let _ = directory.unlink_file(name);
             return Err(AppError::Download(
                 "model server sent more data than expected".into(),
             ));
@@ -1653,12 +1772,13 @@ async fn link_shared_file<R: tauri::Runtime>(
     overall_total: u64,
     env: DownloadEnv,
 ) -> AppResult<bool> {
-    let sources = crate::shared_files::sources_for_destination(
+    let mut sources = crate::shared_files::sources_for_destination(
         state,
         destination,
         expected_size,
         expected_sha256,
     );
+    sources.retain(|source| guarded_directory(&state.model_root(), source, false).is_ok());
     if !crate::shared_files::has_candidate(&sources, expected_size) {
         return Ok(false);
     }
@@ -1997,6 +2117,38 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn download_directory_rejects_symlink_and_hardlinked_partials() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("models");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let protected = outside.join("data");
+        std::fs::write(&protected, b"untouched").unwrap();
+        let destination = root.join("test.bin");
+        let partial = partial_path(&destination);
+        let pinned = guarded_directory(&root, &destination, true)
+            .unwrap()
+            .unwrap();
+        symlink(&protected, &partial).unwrap();
+        assert!(guarded_directory(&root, &destination, false).is_err());
+        assert!(pinned.open_partial_rw("test.bin.part").is_err());
+        std::fs::remove_file(&partial).unwrap();
+        std::fs::hard_link(&protected, &partial).unwrap();
+        assert!(guarded_directory(&root, &destination, false).is_err());
+        assert!(pinned.open_partial_rw("test.bin.part").is_err());
+        std::fs::remove_file(&partial).unwrap();
+        symlink(&protected, &destination).unwrap();
+        assert!(guarded_directory(&root, &destination, false).is_err());
+        symlink(&outside, root.join("family")).unwrap();
+        assert!(guarded_directory(&root, &root.join("family/model.bin"), true).is_err());
+        assert_eq!(std::fs::read(&protected).unwrap(), b"untouched");
+        assert!(!outside.join("model.bin.part").exists());
+    }
+
     fn sha256_hex(bytes: &[u8]) -> String {
         use std::fmt::Write as _;
         let mut digest = Sha256::new();
@@ -2051,6 +2203,159 @@ mod tests {
         model.installed = false;
         model.installed_path = None;
         model
+    }
+
+    #[test]
+    fn model_verification_same_size_bad_model_can_only_be_replaced_by_a_verified_download() {
+        use std::sync::atomic::AtomicUsize;
+        multi_thread_runtime().block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let state = Arc::new(
+                AppState::from_paths(crate::paths::AppPaths::under(directory.path())).unwrap(),
+            );
+            let root = state.model_root();
+            assert!(root.starts_with(directory.path()));
+            std::fs::create_dir_all(&root).unwrap();
+            let final_path = root.join("repair.bin");
+            std::fs::write(&final_path, b"old!").unwrap();
+            let app = tauri::test::mock_app();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let serve_correct = Arc::new(AtomicBool::new(false));
+            let requests = Arc::new(AtomicUsize::new(0));
+            let ready = serve_correct.clone();
+            let hits = requests.clone();
+            let router = Router::new().route(
+                "/file",
+                get(move || {
+                    let ready = ready.clone();
+                    let hits = hits.clone();
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        Body::from(if ready.load(Ordering::SeqCst) {
+                            "good"
+                        } else {
+                            "evil"
+                        })
+                    }
+                }),
+            );
+            let server = tokio::spawn(async move {
+                axum::serve(listener, router).await.unwrap();
+            });
+            let mut model = test_image_model(
+                "repair",
+                "repair.bin",
+                b"good",
+                format!("http://{address}/file"),
+            );
+            model.terms_acceptance_required = true;
+            model.availability.clear();
+            lock(&state.catalog).unwrap().models = vec![model];
+            state.refresh_catalog().unwrap();
+            assert!(
+                lock(&state.catalog).unwrap().models[0].installed,
+                "size-only discovery"
+            );
+            let check = crate::model_verification::verify_model(state.clone(), "repair".into())
+                .await
+                .unwrap();
+            assert_eq!(
+                check.status,
+                crate::model_verification::VerificationStatus::Mismatch
+            );
+            assert_eq!(
+                requests.load(Ordering::SeqCst),
+                0,
+                "checking never downloads"
+            );
+
+            let env = DownloadEnv {
+                allow_local_http: true,
+                available_space_override: Some(10_000_000),
+                retry_clock: None,
+                progress_interval: None,
+            };
+            let refused = download_model_with_env(
+                state.clone(),
+                app.handle().clone(),
+                "repair".into(),
+                false,
+                env,
+            )
+            .await;
+            assert!(refused.unwrap_err().to_string().contains("license"));
+            assert_eq!(requests.load(Ordering::SeqCst), 0);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::symlink;
+                let protected = directory.path().join("protected");
+                std::fs::write(&protected, b"private").unwrap();
+                let partial = partial_path(&final_path);
+                for hardlinked in [false, true] {
+                    if hardlinked {
+                        std::fs::hard_link(&protected, &partial).unwrap();
+                    } else {
+                        symlink(&protected, &partial).unwrap();
+                    }
+                    assert!(crate::model_verification::verify_model(
+                        state.clone(),
+                        "repair".into()
+                    )
+                    .await
+                    .is_err());
+                    let result = download_model_with_env(
+                        state.clone(),
+                        app.handle().clone(),
+                        "repair".into(),
+                        true,
+                        env,
+                    )
+                    .await;
+                    assert!(result
+                        .unwrap_err()
+                        .to_string()
+                        .contains("unsafe model or partial"));
+                    assert_eq!(requests.load(Ordering::SeqCst), 0);
+                    assert_eq!(std::fs::read(&protected).unwrap(), b"private");
+                    std::fs::remove_file(&partial).unwrap();
+                }
+            }
+            let bad = download_model_with_env(
+                state.clone(),
+                app.handle().clone(),
+                "repair".into(),
+                true,
+                env,
+            )
+            .await;
+            assert!(bad.unwrap_err().to_string().contains("checksum mismatch"));
+            assert_eq!(std::fs::read(&final_path).unwrap(), b"old!");
+            assert!(!partial_path(&final_path).exists());
+
+            serve_correct.store(true, Ordering::SeqCst);
+            download_model_with_env(
+                state.clone(),
+                app.handle().clone(),
+                "repair".into(),
+                true,
+                env,
+            )
+            .await
+            .unwrap();
+            assert_eq!(std::fs::read(&final_path).unwrap(), b"good");
+            assert!(verified_file(&final_path, 4, &sha256_hex(b"good")));
+            assert!(!appended_path(&final_path, ".replaced").exists());
+            assert_eq!(requests.load(Ordering::SeqCst), 2);
+            let report = crate::model_verification::verify_model(state, "repair".into())
+                .await
+                .unwrap();
+            assert_eq!(
+                report.status,
+                crate::model_verification::VerificationStatus::Verified
+            );
+            server.abort();
+        });
     }
 
     #[test]

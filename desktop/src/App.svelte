@@ -1134,6 +1134,7 @@
       folderQuestion ||
       $reportOpen ||
       libraryOpen ||
+      modelManagerOpen ||
       recipesLibraryOpen ||
       settingsOpen ||
       customEditOpen ||
@@ -1155,6 +1156,7 @@
       folderQuestion ||
       $reportOpen ||
       libraryOpen ||
+      modelManagerOpen ||
       recipesLibraryOpen ||
       settingsOpen ||
       customEditOpen ||
@@ -1480,6 +1482,7 @@
       ? trashName(systemPlatform(), $t)
       : $t('outputs.trash.nameMacLinux');
   let libraryOpen = false;
+  let modelManagerOpen = false;
   let libraryContext: {
     slot: 'primary' | 'fix' | 'face' | 'browse' | 'edit' | 'try';
     fix?: Exclude<FixKind, 'faces'>;
@@ -1489,6 +1492,7 @@
   let settingsSection: SettingsSection = 'general';
   let settingsFocusTarget: 'hardware' | 'ffmpeg' | null = null;
   let modelLibraryComponent: typeof import('./ModelLibrary.svelte').default | null = null;
+  let modelManagerComponent: typeof import('./ModelManager.svelte').default | null = null;
   let recipesLibraryComponent: typeof import('./RecipesLibrary.svelte').default | null = null;
   let settingsSheetComponent: typeof import('./SettingsSheet.svelte').default | null = null;
   let performanceDialogComponent: typeof import('./PerformanceDialog.svelte').default | null = null;
@@ -1525,6 +1529,21 @@
     (component) => (modelLibraryComponent = component),
     () => (libraryOpen = false),
   );
+  const ensureModelManager = createLazyDialog(
+    () => $t('modelLibrary.title'),
+    () => import('./ModelManager.svelte'),
+    (component) => (modelManagerComponent = component),
+    () => (modelManagerOpen = false),
+  );
+  function openModelManager(): void {
+    clearActionError();
+    modelManagerOpen = true;
+    void ensureModelManager();
+  }
+  function closeModelManager(): void {
+    modelManagerOpen = false;
+    clearActionError();
+  }
   const ensureRecipesLibrary = createLazyDialog(
     () => $t('recipes.title'),
     () => import('./RecipesLibrary.svelte'),
@@ -4226,7 +4245,9 @@
   let correcting = false;
   let adjustmentSession = 0;
   let adjustmentTarget = '';
-  $: canAdjust = Boolean(studio && mainTab === 'preview' && !photoFocus && selectedImage && settings.task !== 'edit');
+  $: canAdjust = Boolean(
+    studio && mainTab === 'preview' && !photoFocus && selectedImage && settings.task !== 'edit',
+  );
   $: if (!canAdjust) correcting = false;
   $: if (selectedImage?.id !== adjustmentTarget) {
     adjustmentTarget = selectedImage?.id ?? '';
@@ -10929,6 +10950,7 @@
         $reportOpen ||
         settings.privacy_choice_made === false ||
         libraryOpen ||
+        modelManagerOpen ||
         recipesLibraryOpen ||
         settingsOpen ||
         ffmpegNotice ||
@@ -12238,6 +12260,7 @@
     removeEditReferences: (ids) => void removeEditReferences(ids),
     setSize,
     openLibrary,
+    openModelManager,
     moveFix,
     chooseCustomModel,
     changeCheckpointConsent,
@@ -12466,6 +12489,7 @@
       customEditOpen ||
       recipesLibraryOpen ||
       libraryOpen ||
+      modelManagerOpen ||
       settingsOpen ||
       Boolean(modalTitle && (modalKind === 'performance' || modalKind === 'integrations'))
         ? null
@@ -12590,7 +12614,7 @@
   {#if settings.appearance === 'christmas' && (settings.festive_snow ?? true)}
     <div class="festive-snow" aria-hidden="true"></div>
   {/if}
-  <AppToolbar {snapshot} bind:page {compactLayout} {openSettings} />
+  <AppToolbar {snapshot} bind:page {compactLayout} {openSettings} {openModelManager} />
 
   <TopNotices
     {snapshot}
@@ -13049,6 +13073,32 @@
     selectedMedia.height > 0
       ? { width: selectedMedia.width, height: selectedMedia.height }
       : undefined}
+  />
+{/if}
+
+{#if modelManagerOpen && modelManagerComponent}
+  <svelte:component
+    this={modelManagerComponent}
+    {snapshot}
+    {settings}
+    downloads={activeDownloads}
+    downloadErrors={$downloadErrors}
+    downloadFailures={$downloadFailures}
+    {downloadDetails}
+    keptDownloadBytes={$keptDownloadBytes}
+    busy={workLocked || preparing}
+    {offline}
+    close={closeModelManager}
+    verify={api.verifyModel}
+    download={(model, accepted) =>
+      modelDownloads.runDownload(model, accepted, { fromLibrary: true })}
+    cancelDownload={cancelDownloadById}
+    openLicense={openAnyLicense}
+    openSource={openAnySource}
+    {chooseModelFolder}
+    {resetModelFolder}
+    {actionError}
+    onShowErrorDetails={openDetailsDialog}
   />
 {/if}
 

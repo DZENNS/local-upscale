@@ -81,7 +81,15 @@ impl PluginToken {
 /// The account's profile folder (`AppPaths::next_root` of an installed LocalSR), where the
 /// token is kept and the plugins look for it.
 pub fn account_folder() -> Option<PathBuf> {
-    directories::BaseDirs::new().map(|dirs| dirs.data_local_dir().join("LocalSR").join("next"))
+    directories::BaseDirs::new().map(|dirs| {
+        dirs.data_local_dir()
+            .join(if crate::studio_build() {
+                "LocalSR Studio"
+            } else {
+                "LocalSR"
+            })
+            .join("next")
+    })
 }
 
 /// Private directory inside `next_root` holding one-use authenticated plugin request payloads.

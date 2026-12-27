@@ -66,9 +66,13 @@ export function adjustPreview(image: HTMLImageElement, settings?: Adjustments) {
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) return;
     if (url !== image.src || !original || !output) {
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
-      context.drawImage(image, 0, 0);
+      // Colour correction is interactive and should not allocate tens of
+      // megapixels of ImageData on a small unified-memory Mac. Only the preview
+      // is downsampled; the Rust host always corrects the complete output.
+      const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
       try {
         original = context.getImageData(0, 0, canvas.width, canvas.height);
       } catch {

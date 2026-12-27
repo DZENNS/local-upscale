@@ -258,6 +258,7 @@
     pickPhotoModel,
     pickVideoModel,
     openLibrary,
+    openModelManager,
     moveFix,
     chooseCustomModel,
     changeCheckpointConsent,
@@ -1650,6 +1651,15 @@
         {/if}
       </span>
       {#if !compactLayout}
+        {#if openModelManager}
+          <button
+            type="button"
+            class="button compact model-manager-trigger"
+            on:click={openModelManager}
+          >
+            {$t('modelManager.button')}
+          </button>
+        {/if}
         <button
           type="button"
           class="icon-button top-settings-btn"
@@ -3977,6 +3987,10 @@
 </aside>
 
 <style>
+  .model-manager-trigger {
+    flex: none;
+    white-space: nowrap;
+  }
   .pane-heading-status {
     min-width: 0;
     flex: 1 1 auto;

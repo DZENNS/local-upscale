@@ -352,6 +352,12 @@ const api = vi.hoisted(() => ({
   ffmpegInstallHint: vi.fn(async () => null),
   openTerminalWithInstallCommand: vi.fn(async () => undefined),
   downloadModel: vi.fn(async (_id: string, _accepted: boolean) => undefined),
+  verifyModel: vi.fn(async (modelId: string) => ({
+    model_id: modelId, status: 'verified' as const,
+    total_files: 1, verified_files: 1, missing_files: 0,
+    mismatched_files: 0, partial_files: 0,
+  })),
+
   cancelDownload: vi.fn(async (_id: string) => undefined),
   removeModel: vi.fn(async () => undefined),
   importCatalogModel: vi.fn(async () => undefined),

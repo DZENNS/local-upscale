@@ -301,6 +301,50 @@ impl VerifiedDirHandle {
         }
     }
 
+    /// Open an existing direct child directory through the pinned parent handle.
+    /// No directory is created, and links/reparse points are never followed.
+    pub fn open_existing_subdir(&self, name: &str) -> io::Result<Self> {
+        check_single_component(name)?;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            use std::ffi::CString;
+            use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+            let c_name = CString::new(name)
+                .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid directory name"))?;
+            let fd = unsafe {
+                libc::openat(
+                    self.dir_fd.as_raw_fd(),
+                    c_name.as_ptr(),
+                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                return Err(Error::last_os_error());
+            }
+            // SAFETY: fd was just opened by openat.
+            let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+            let identity = unix_identity_of_fd(owned.as_raw_fd())?;
+            Ok(Self {
+                dir_fd: owned,
+                path: self.path.join(name),
+                identity,
+            })
+        }
+        #[cfg(windows)]
+        {
+            let (child, identity) = win::open_relative_subdir(&self.dir_handle, name)?;
+            Ok(Self {
+                dir_handle: child,
+                path: self.path.join(name),
+                identity,
+            })
+        }
+        #[cfg(all(not(any(target_os = "macos", target_os = "linux")), not(windows)))]
+        {
+            Self::open_existing(&self.path.join(name))
+        }
+    }
+
     /// Create a brand-new direct child directory inside `self` (failing if it already exists)
     /// and return its verified handle.
     pub fn create_subdir(&self, name: &str, mode: u32) -> io::Result<Self> {
@@ -404,6 +448,42 @@ impl VerifiedDirHandle {
                 .open(self.path.join(name))?;
             let identity = file_identity_of_file(&file)?;
             Ok((file, identity))
+        }
+    }
+
+    /// Open an existing resumable partial without following links or truncating it.
+    /// The caller checks its length and decides whether to seek or truncate.
+    pub fn open_partial_rw(&self, name: &str) -> io::Result<File> {
+        check_single_component(name)?;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            use std::ffi::CString;
+            use std::os::fd::{AsRawFd, FromRawFd};
+            let name = CString::new(name).expect("validated child name");
+            let fd = unsafe {
+                libc::openat(
+                    self.dir_fd.as_raw_fd(),
+                    name.as_ptr(),
+                    libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                return Err(Error::last_os_error());
+            }
+            let file = unsafe { File::from_raw_fd(fd) };
+            verify_open_file_single_link(&file)?;
+            Ok(file)
+        }
+        #[cfg(windows)]
+        {
+            win::open_relative_partial_rw(&self.dir_handle, name)
+        }
+        #[cfg(all(not(any(target_os = "macos", target_os = "linux")), not(windows)))]
+        {
+            Err(Error::new(
+                ErrorKind::Unsupported,
+                "safe partial download is unavailable",
+            ))
         }
     }
 
@@ -1641,6 +1721,22 @@ mod win {
         Ok(())
     }
 
+    pub(super) fn open_relative_subdir(
+        parent: &File,
+        name: &str,
+    ) -> io::Result<(File, FileIdentity)> {
+        let wide: Vec<u16> = OsStr::new(name).encode_wide().collect();
+        let child = nt_open_relative_dir_wide(
+            parent,
+            &wide,
+            FILE_READ_ATTRIBUTES | FILE_TRAVERSE | SYNCHRONIZE,
+            FILE_OPEN,
+        )
+        .map_err(|s| ntstatus_to_io_error(s, "could not open relative subdirectory"))?;
+        let id = verify_dir_handle(&child)?;
+        Ok((child, id))
+    }
+
     pub(super) fn create_relative_subdir(
         parent: &File,
         name: &str,
@@ -1678,6 +1774,22 @@ mod win {
         .map_err(|s| ntstatus_to_io_error(s, "could not create relative file"))?;
         let id = windows_verify_plain_file(&file)?;
         Ok((file, id))
+    }
+
+    pub(super) fn open_relative_partial_rw(parent: &File, name: &str) -> io::Result<File> {
+        let wide: Vec<u16> = OsStr::new(name).encode_wide().collect();
+        let file = nt_create_relative_wide(
+            parent,
+            &wide,
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            FILE_ATTRIBUTE_NORMAL,
+            FILE_SHARE_READ | FILE_SHARE_DELETE,
+            FILE_OPEN,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT_OPT | FILE_SYNCHRONOUS_IO_NONALERT,
+        )
+        .map_err(|s| ntstatus_to_io_error(s, "could not open relative partial file"))?;
+        windows_verify_plain_file(&file)?;
+        Ok(file)
     }
 
     pub(super) fn stat_relative_plain_file(parent: &File, name: &str) -> io::Result<FileIdentity> {

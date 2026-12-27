@@ -450,11 +450,29 @@ pub(crate) mod keychain {
         ) -> OsStatus;
     }
 
-    const SERVICE: &str = "com.localsr.app.checkpoint-approvals";
+    fn service() -> &'static str {
+        if crate::studio_build() {
+            "com.localsr.studio.preview.checkpoint-approvals"
+        } else {
+            "com.localsr.app.checkpoint-approvals"
+        }
+    }
     const ACCOUNT: &str = "v1";
-    const LABEL: &str = "LocalSR model approvals";
+    fn label() -> &'static str {
+        if crate::studio_build() {
+            "LocalSR Studio model approvals"
+        } else {
+            "LocalSR model approvals"
+        }
+    }
     /// The access list's description: this, then the key's digest.
-    const MARKER: &str = "LocalSR model approvals ";
+    fn marker() -> &'static str {
+        if crate::studio_build() {
+            "LocalSR Studio model approvals "
+        } else {
+            "LocalSR model approvals "
+        }
+    }
 
     /// No Keychain dialog while this lives: an item that would need one is unavailable.
     struct NoPrompts(u8);
@@ -565,7 +583,7 @@ pub(crate) mod keychain {
             .iter()
             .filter_map(|item| {
                 let text = description(item.as_CFTypeRef() as SecKeychainItemRef)?;
-                text.starts_with(MARKER).then(|| (item.clone(), text))
+                text.starts_with(marker()).then(|| (item.clone(), text))
             })
             .collect())
     }
@@ -591,7 +609,7 @@ pub(crate) mod keychain {
         let key: [u8; 32] = bytes
             .try_into()
             .map_err(|_| "the Keychain item holds no approval key".to_owned())?;
-        if text != format!("{MARKER}{}", commitment(&key)) {
+        if text != format!("{}{}", marker(), commitment(&key)) {
             return Err("the Keychain item's key was replaced".into());
         }
         Ok(Loaded::Existing(key))
@@ -637,7 +655,7 @@ pub(crate) mod keychain {
         }
         let application = unsafe { CFType::wrap_under_create_rule(application as CFTypeRef) };
         let trusted = CFArray::from_CFTypes(&[application]);
-        let description = CFString::new(&format!("{MARKER}{}", commitment(&key)));
+        let description = CFString::new(&format!("{}{}", marker(), commitment(&key)));
         let mut access: SecAccessRef = ptr::null_mut();
         if unsafe {
             SecAccessCreate(
@@ -656,9 +674,9 @@ pub(crate) mod keychain {
                 key_of(unsafe { kSecClass }),
                 key_of(unsafe { kSecClassGenericPassword }).as_CFType(),
             ),
-            (key_of(unsafe { kSecAttrService }), cf_string(SERVICE)),
+            (key_of(unsafe { kSecAttrService }), cf_string(service())),
             (key_of(unsafe { kSecAttrAccount }), cf_string(ACCOUNT)),
-            (key_of(unsafe { kSecAttrLabel }), cf_string(LABEL)),
+            (key_of(unsafe { kSecAttrLabel }), cf_string(label())),
             (
                 key_of(unsafe { kSecValueData }),
                 CFData::from_buffer(&key).as_CFType(),

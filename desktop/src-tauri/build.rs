@@ -1,4 +1,8 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=LOCALSR_STUDIO_BUILD");
+    // Tauri embeds the frontend in the Rust host. A freshly built dist must
+    // invalidate Cargo even when no Rust source has changed.
+    println!("cargo:rerun-if-changed=../dist");
     let mut attributes = tauri_build::Attributes::new();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")

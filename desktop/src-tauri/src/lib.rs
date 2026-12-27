@@ -58,6 +58,7 @@ mod macos_window;
 mod media_server;
 mod model_speeds;
 mod model_storage;
+mod model_verification;
 mod name_pattern;
 mod native_menu;
 mod native_strings;
@@ -125,6 +126,10 @@ use std::{
 use launch::{ImmediateAction, LaunchIntent, LaunchPolicy, ParsedLaunch};
 use state::{lock, AppState};
 use tauri::{Emitter, Manager};
+
+pub(crate) fn studio_build() -> bool {
+    option_env!("LOCALSR_STUDIO_BUILD") == Some("1")
+}
 
 pub(crate) fn compiled_context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
@@ -344,7 +349,11 @@ pub fn run() {
         engine_payload::recover_beside(&executable);
     }
     #[cfg(target_os = "macos")]
-    macos_window::disable_state_restoration("com.localsr.desktop.next");
+    macos_window::disable_state_restoration(if studio_build() {
+        "com.localsr.studio.preview"
+    } else {
+        "com.localsr.desktop.next"
+    });
 
     let application = match build_application(initial_args, cwd, parsed.smoke_test, early_notices) {
         Ok(application) => application,
@@ -723,6 +732,7 @@ fn build_application(
                 commands::clear_device_crash,
                 commands::probe_path,
                 commands::download_model,
+                commands::verify_model,
                 commands::cancel_download,
                 commands::remove_model,
                 commands::import_catalog_model,

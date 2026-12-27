@@ -394,26 +394,49 @@ fn installed_file(path: &Path, expected_size: u64) -> bool {
 }
 
 pub fn verified_file(path: &Path, expected_size: u64, expected_sha256: &str) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    if !metadata.is_file() || metadata.len() != expected_size {
+    if !path
+        .metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == expected_size)
+    {
         return false;
     }
-    sha256_file(path)
-        .map(|digest| digest.eq_ignore_ascii_case(expected_sha256))
+    File::open(path)
+        .ok()
+        .and_then(|mut file| verified_open_file(&mut file, expected_size, expected_sha256).ok())
         .unwrap_or(false)
 }
 
+/// The same size and SHA-256 verification as `verified_file`, but over an already
+/// opened handle. A caller that has pinned the parent directory and refused a
+/// symlink can use this routine without reopening a possibly replaced pathname.
+/// Bound the read by the catalog size even if another process extends the file.
+pub(crate) fn verified_open_file(
+    file: &mut File,
+    expected_size: u64,
+    expected_sha256: &str,
+) -> AppResult<bool> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() != expected_size {
+        return Ok(false);
+    }
+    let (size, digest) = sha256_reader(file.take(expected_size.saturating_add(1)))?;
+    Ok(size == expected_size && digest.eq_ignore_ascii_case(expected_sha256))
+}
+
 pub fn sha256_file(path: &Path) -> AppResult<String> {
-    let mut file = File::open(path)?;
+    Ok(sha256_reader(File::open(path)?)?.1)
+}
+
+fn sha256_reader(mut reader: impl Read) -> AppResult<(u64, String)> {
     let mut digest = Sha256::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
+    let mut size = 0u64;
     loop {
-        let count = file.read(&mut buffer)?;
+        let count = reader.read(&mut buffer)?;
         if count == 0 {
             break;
         }
+        size += count as u64;
         digest.update(&buffer[..count]);
     }
     let digest = digest.finalize();
@@ -421,7 +444,7 @@ pub fn sha256_file(path: &Path) -> AppResult<String> {
     for byte in digest {
         write!(&mut encoded, "{byte:02x}").expect("writing to a String cannot fail");
     }
-    Ok(encoded)
+    Ok((size, encoded))
 }
 
 pub fn safe_model_filename(filename: &str) -> AppResult<&str> {

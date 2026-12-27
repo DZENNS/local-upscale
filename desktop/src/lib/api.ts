@@ -22,6 +22,7 @@ import type {
   IntegrationStatus,
   LaunchIntent,
   ModelMoveProgress,
+  ModelVerification,
   Recipe,
   SequenceProxyStatus,
   StampKind,
@@ -900,6 +901,9 @@ export const cancelImproveEstimate = (): Promise<void> => invoke('cancel_improve
 export const cancelJobsForMedia = (mediaId: string, keepPartial = false): Promise<void> =>
   invoke('cancel_jobs_for_media', { mediaId, keepPartial });
 export const probePath = (path: string): Promise<void> => invoke('probe_path', { path });
+/** Verify local files without starting a download or changing the job. */
+export const verifyModel = (modelId: string): Promise<ModelVerification> =>
+  invoke('verify_model', { modelId });
 export const downloadModel = (modelId: string, acceptedTerms: boolean): Promise<void> =>
   invoke('download_model', { modelId, acceptedTerms });
 export const removeModel = (modelId: string): Promise<void> => invoke('remove_model', { modelId });

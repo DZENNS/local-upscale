@@ -79,11 +79,11 @@
 
 <style>
   .correction {
-    padding: 18px;
+    padding: calc(var(--space-6) + var(--space-1));
     overflow: auto;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: calc(var(--space-6) + var(--space-1));
   }
   strong,
   output {
@@ -99,7 +99,7 @@
   label {
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: 6px;
+    gap: var(--space-3);
     color: var(--secondary);
     font-size: var(--text-md);
   }
@@ -116,7 +116,7 @@
   }
   .actions {
     display: grid;
-    gap: 8px;
+    gap: var(--space-4);
     grid-template-columns: auto 1fr;
   }
   .button {

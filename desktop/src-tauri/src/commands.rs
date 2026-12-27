@@ -9230,6 +9230,16 @@ pub async fn download_model(
     downloads::download_model(state.inner().clone(), app, model_id, accepted_terms).await
 }
 
+/// Explicit, read-only model check. Only catalog IDs are accepted; the host
+/// chooses the directory and reads the files on a blocking worker, not the UI.
+#[tauri::command]
+pub async fn verify_model(
+    state: State<'_, Arc<AppState>>,
+    model_id: String,
+) -> AppResult<crate::model_verification::ModelVerification> {
+    crate::model_verification::verify_model(state.inner().clone(), model_id).await
+}
+
 /// Remove an installed catalog checkpoint from the shared model directory.
 ///
 /// Only files that the catalog itself placed under `model_root` are eligible,

@@ -80,6 +80,13 @@ pub fn load_at_start(paths: &AppPaths) -> (UiSettings, Vec<Recipe>, Option<Strin
         output_directory: paths.default_output.to_string_lossy().into_owned(),
         ..UiSettings::default()
     };
+    if crate::studio_build() {
+        settings.studio_layout = true;
+        settings.language = "ru".into();
+        settings.check_updates_at_launch = false;
+        settings.anonymous_update_count = false;
+        settings.crash_reports = false;
+    }
     if paths.legacy_settings.exists() || effective_document_path(paths).is_some() {
         settings.privacy_choice_made = true;
         settings.automatic_device = false;

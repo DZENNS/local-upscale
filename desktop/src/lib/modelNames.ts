@@ -73,6 +73,7 @@ export function findDownloadModel(
 ): CatalogModel | CatalogVideoModel | EditModel | undefined {
   return (
     snapshot.catalog.models.find((item) => item.model_id === modelId) ??
+    snapshot.catalog.step_downloads?.find((item) => item.model_id === modelId) ??
     snapshot.catalog.video_models.find((item) => item.model_id === modelId) ??
     snapshot.catalog.photo_models?.find((item) => item.model_id === modelId) ??
     snapshot.catalog.interpolation_models?.find((item) => item.model_id === modelId) ??

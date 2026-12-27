@@ -1008,6 +1008,17 @@ export interface VideoMemoryStatus {
   oom: boolean;
 }
 
+/** Read-only SHA-256 verification against the host's current model catalog. */
+export interface ModelVerification {
+  model_id: string;
+  status: 'verified' | 'missing' | 'partial' | 'mismatch' | 'unavailable';
+  total_files: number;
+  verified_files: number;
+  missing_files: number;
+  mismatched_files: number;
+  partial_files: number;
+}
+
 export interface ModelDownloadStatus {
   model_id: string;
   status: 'queued' | 'downloading';

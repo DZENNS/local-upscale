@@ -43,6 +43,11 @@ pub fn package_identity() -> Option<String> {
 }
 
 pub fn require_direct_updates() -> crate::error::AppResult<()> {
+    if crate::studio_build() {
+        return Err(crate::error::AppError::Validation(
+            "LocalSR Studio is a separate preview build. Install Studio updates separately.".into(),
+        ));
+    }
     if managed_by_store() {
         return Err(crate::error::AppError::Validation(
             "This installation receives app and engine updates through Microsoft Store.".into(),

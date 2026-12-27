@@ -532,6 +532,7 @@ export interface EnhancePanelActions {
   addEditReferences?: () => void;
   removeEditReferences?: (ids: string[]) => void;
   setSize: (scale: 1 | 2 | 3 | 4) => void;
+  openModelManager?: () => void;
   openLibrary: (
     slot: 'primary' | 'fix' | 'face' | 'browse' | 'edit' | 'try',
     fix?: Exclude<FixKind, 'faces'>,

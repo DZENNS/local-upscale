@@ -220,10 +220,17 @@ pub(crate) fn engine_environment(
     copy: Option<&PortableCopy>,
     is_set: impl Fn(&str) -> bool,
 ) -> Vec<(&'static str, PathBuf)> {
-    let Some(copy) = copy.filter(|copy| copy.writable()) else {
-        return Vec::new();
+    let cache = match copy {
+        Some(copy) if copy.writable() => copy.cache_base(),
+        Some(_) => return Vec::new(),
+        None if crate::studio_build() => {
+            let Some(base) = directories::BaseDirs::new() else {
+                return Vec::new();
+            };
+            base.cache_dir().join("LocalSR Studio")
+        }
+        None => return Vec::new(),
     };
-    let cache = copy.cache_base();
     let own = cache.join("LocalSR");
     let mut variables = vec![
         ("LOCALSR_WORK_DIR", own.join("work")),

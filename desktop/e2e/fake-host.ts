@@ -4688,6 +4688,31 @@ function hostScript(scenario: Scenario): void {
         return null;
       case 'system_accent':
         return scenario.systemAccent ? structuredClone(scenario.systemAccent) : null;
+      case 'verify_model': {
+        const modelId = String(args.modelId ?? '');
+        const model = [
+          ...snapshot.catalog.models,
+          ...(snapshot.catalog.step_downloads ?? []),
+          ...snapshot.catalog.video_models,
+          ...(snapshot.catalog.photo_models ?? []),
+          ...(snapshot.catalog.interpolation_models ?? []),
+          ...(snapshot.catalog.audio_models ?? []),
+          ...snapshot.edit.models,
+          ...(snapshot.edit.addons ?? []),
+          ...(snapshot.edit.step_models ?? []),
+        ].find((m: Json) => m.model_id === modelId);
+        if (!model) throw 'unknown model';
+        const total = model.files?.length ?? 1;
+        return {
+          model_id: modelId,
+          status: model.installed ? 'verified' : 'missing',
+          total_files: total,
+          verified_files: model.installed ? total : 0,
+          missing_files: model.installed ? 0 : total,
+          mismatched_files: 0,
+          partial_files: 0,
+        };
+      }
       case 'download_model': {
         if (!scenario.concurrentDownloads) return null;
         const modelId = String(args.modelId ?? '');

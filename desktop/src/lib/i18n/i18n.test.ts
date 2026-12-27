@@ -157,6 +157,14 @@ describe('catalog coverage gating (80% threshold)', () => {
     }
   });
 
+  it('keeps actual counts in Russian singular-ending file and skip messages', () => {
+    expect(translate('app.error.filesNotAdded', { count: 21 }, 'ru')).toBe('Не удалось добавить 21 файл');
+    expect(translate('app.error.filesNotAdded', { count: 22 }, 'ru')).toBe('Не удалось добавить 22 файла');
+    expect(translate('app.error.filesNotAdded', { count: 25 }, 'ru')).toBe('Не удалось добавить 25 файлов');
+    expect(translate('queueRun.skippedFile', { count: 21, reason: 'X' }, 'ru')).toBe('Пропущено: 21 файл · X');
+    expect(translate('app.error.filesNotAdded', { count: 1 }, 'en')).toBe('1 file was not added');
+  });
+
   it('marks de and zh-CN as machineTranslated while keeping nativeName clean and formatting option labels', () => {
     const byId = Object.fromEntries(SHIPPED_LOCALES.map((entry) => [entry.id, entry]));
     expect(byId.en.nativeName).toBe('English');
